@@ -39,6 +39,15 @@ func hasLabel(snapshot app.Snapshot, substr string) bool {
 	return false
 }
 
+func hasHitID(snapshot app.Snapshot, id vui.ID) bool {
+	for _, hit := range snapshot.Hits {
+		if hit.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func setupTestApp(t *testing.T) (*AppState, *app.Driver) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -2325,5 +2334,86 @@ func TestSystemFontSelectionAndCrossPCSafeFallback(t *testing.T) {
 	state.SyncFontFamily()
 	if state.Store.Get().FontFamily != "" {
 		t.Fatalf("expected SyncFontFamily to automatically fall back to '' when font is missing on current PC, got %q", state.Store.Get().FontFamily)
+	}
+}
+
+func TestEdgeBarPreviewDeferredNoReentrancyPanic(t *testing.T) {
+	state, driver := setupTestApp(t)
+	defer driver.Close()
+
+	shrinkCalls := 0
+	restoreCalls := 0
+	var lastEdge string
+	state.ShrinkWindowHook = func(edge string, _ vui.Rect) {
+		shrinkCalls++
+		lastEdge = edge
+		// 模拟 Windows SetWindowPos 同步触发 WM_SIZE -> OnResize -> Paint
+		// 若错误地在 Paint 期间同步调用，这里会立刻重入 flex.View.Draw 导致外层绘制越界 panic。
+		driver.Resize(560, 118)
+	}
+	state.RestoreWindowHook = func(_ vui.Rect) {
+		restoreCalls++
+		driver.Resize(840, 1600)
+	}
+
+	// 1. 进入 设置 -> ⏰ 时钟，开启状态条收缩
+	clickID(t, driver, TabSettingsID)
+	clickID(t, driver, IDSettingsTabClock)
+	if !clickID(t, driver, IDOptEdgeDockEnable) {
+		t.Fatal("failed to click IDOptEdgeDockEnable")
+	}
+
+	// 2. 点击“立即缩为状态条”按钮：必须在 Paint 期间不触发同步 SetWindowPos，且正常完成当前帧绘制不崩溃
+	if !clickID(t, driver, IDBtnSettingsEdgeBarPreview) {
+		t.Fatal("failed to click IDBtnSettingsEdgeBarPreview")
+	}
+	if !state.IsEdgeBar {
+		t.Fatal("expected IsEdgeBar to be true after clicking preview button")
+	}
+	if shrinkCalls != 0 {
+		t.Fatalf("expected ShrinkWindowHook to be deferred until OnWake (not called synchronously during Paint), got %d", shrinkCalls)
+	}
+
+	// 3. 模拟 Viva 主循环投递 wmRedraw 后的 OnWake：安全执行窗口收缩与同步 Resize
+	state.ProcessPendingWake()
+	if shrinkCalls != 1 || lastEdge != "top" {
+		t.Fatalf("expected ShrinkWindowHook('top') called once in ProcessPendingWake, got calls=%d edge=%q", shrinkCalls, lastEdge)
+	}
+	if !hasHitID(driver.Snapshot(), IDBtnRestoreEdgeBar) {
+		t.Fatal("expected edge bar restore button visible after deferred shrink & resize")
+	}
+
+	// 4. 在状态条模式下点击“恢复正常”按钮：同样必须延迟至 OnWake 执行 RestoreWindowHook
+	if !clickID(t, driver, IDBtnRestoreEdgeBar) {
+		t.Fatal("failed to click IDBtnRestoreEdgeBar")
+	}
+	if state.IsEdgeBar {
+		t.Fatal("expected IsEdgeBar to be false after clicking restore button")
+	}
+	if restoreCalls != 0 {
+		t.Fatalf("expected RestoreWindowHook to be deferred until OnWake, got %d", restoreCalls)
+	}
+
+	state.ProcessPendingWake()
+	if restoreCalls != 1 {
+		t.Fatalf("expected RestoreWindowHook called once in ProcessPendingWake, got %d", restoreCalls)
+	}
+	if !hasHitID(driver.Snapshot(), IDBtnSettingsEdgeBarPreview) {
+		t.Fatal("expected settings clock preview button restored cleanly after ProcessPendingWake")
+	}
+
+	// 5. 验证恢复后即使靠近另一侧边（例如在较小屏幕上离底边仅 30px，但已远离刚才的顶部边），
+	// IsAwayFromEdge 也能正确解除防抖锁，不会永久卡死自动靠边收缩。
+	state.DockedEdge = "top"
+	state.SuppressEdgeBarUntilMoveAway = true
+	// 窗口离顶边 120px（远超顶边阈值），但离底边仅 30px（小于 36px 但未触发底边 24px 阈值）
+	state.HandleFrameChange(vui.Rect{X: 200, Y: 470, Width: 840, Height: 580})
+	if state.SuppressEdgeBarUntilMoveAway {
+		t.Fatal("expected SuppressEdgeBarUntilMoveAway to clear once clearly away from previously docked top edge")
+	}
+	// 再次靠近左边框 -> 应自动触发收缩
+	state.HandleFrameChange(vui.Rect{X: 10, Y: 470, Width: 840, Height: 580})
+	if !state.IsEdgeBar || state.DockedEdge != "left" {
+		t.Fatalf("expected auto-shrink at left edge after debounce cleared, got IsEdgeBar=%v edge=%q", state.IsEdgeBar, state.DockedEdge)
 	}
 }

@@ -99,11 +99,12 @@ func NewAppConfig(state *AppState) app.Config {
 			state.News.EnsureFetchedAsync(now, string(state.Lang()), false, state.Invalidate)
 		}
 
-		// 4d. 关键体验保障：当闹钟响铃或倒计时任务到期归零时，若窗口隐藏在系统托盘后台，自动唤醒并恢复窗口显示，
-		// 确保用户不仅能听到提示音，还能第一时间看到醒目的红色响铃提醒横幅进行贪睡（Snooze）或解除（Dismiss）：
-		if alarmActive && state.Window != nil {
-			state.Window.Show()
+		// 4d. 关键体验保障：当闹钟响铃或倒计时任务到期归零时，若窗口隐藏在系统托盘后台，
+		// 通过 RequestShowWindow 在 OnWake（Paint 之外）安全恢复窗口显示，避免在 Paint 内同步触发 Win32 ShowWindow 重入：
+		if alarmActive && !state.lastAlarmActive && state.Window != nil {
+			state.RequestShowWindow()
 		}
+		state.lastAlarmActive = alarmActive
 
 		// 5. 判断是否存在需要高频刷新（约 25 FPS）的活动秒表、倒计时或番茄钟
 		fastTick := unlocked && (timerRunning || state.Stopwatch.State() == timer.StateRunning)
@@ -148,7 +149,9 @@ func NewAppConfig(state *AppState) app.Config {
 			// 禁止使用时钟、世界时钟、闹钟、倒计时、番茄钟、白噪音、贴边条或悬浮小窗，
 			// 仅展示全屏订阅锁定屏障，杜绝任何免费白嫖使用。
 			if !unlocked {
-				state.IsEdgeBar = false
+				if state.IsEdgeBar {
+					state.ExitEdgeBar()
+				}
 				state.IsPopout = false
 				DrawTrialExpiredLockout(f, state, theme)
 				return

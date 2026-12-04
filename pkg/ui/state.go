@@ -39,6 +39,18 @@ const (
 	TabPopout   Tab = "popout"   // 桌面悬浮小窗模式
 )
 
+// pendingEdgeOp 表示待在 UI 主线程 OnWake 回调中延迟执行的原生窗口几何操作。
+// 之所以必须延迟到 OnWake（Paint 之外）执行，是因为 Windows 下的 SetWindowPos 会同步向当前窗口发送 WM_SIZE，
+// 若在 Paint -> flex.View.Draw 期间同步调用，会立刻重入 Paint 并重置 flex.Frame 节点缓冲，导致外层继续绘制时数组越界闪退。
+type pendingEdgeOp uint8
+
+const (
+	pendingEdgeNone         pendingEdgeOp = iota // 无待处理的边缘状态条窗口操作
+	pendingEdgeShrink                            // 待将窗口缩小为贴边紧凑横条
+	pendingEdgeRestore                           // 待将窗口从边缘状态条恢复为正常尺寸
+	pendingEdgeVerifyShrink                      // 拖拽靠边终止模态循环后的一次性尺寸锁稳校验
+)
+
 // AppState 聚合应用程序运行时的所有领域管理器、窗口句柄、跨线程唤醒队列以及界面临时交互状态。
 // AppState holds the full runtime application state.
 type AppState struct {
@@ -61,12 +73,18 @@ type AppState struct {
 	Application *app.Application // 当前 Viva 应用实例引用
 	ForceQuit   bool             // 是否由系统托盘菜单发起强制退出
 
-	bgTimerMu              sync.Mutex  // 保护后台唤醒定时器的互斥锁
-	bgTimer                *time.Timer // 精确后台定时唤醒器，避免最小化到系统托盘后错过定时提醒
-	wakeMu                 sync.Mutex  // 保护跨线程唤醒队列的互斥锁
-	pendingShowWindow      bool        // 是否存在待处理的恢复显示主窗口请求
-	pendingWallpaperFiles  []string    // 异步文件选择框选中的待加载壁纸文件列表
-	pendingWallpaperFolder string      // 异步文件夹选择框选中的待加载壁纸目录
+	bgTimerMu              sync.Mutex    // 保护后台唤醒定时器的互斥锁
+	bgTimer                *time.Timer   // 精确后台定时唤醒器，避免最小化到系统托盘后错过定时提醒
+	wakeMu                 sync.Mutex    // 保护跨线程唤醒队列与延迟窗口操作队列的互斥锁
+	pendingShowWindow      bool          // 是否存在待处理的恢复显示主窗口请求
+	pendingWallpaperFiles  []string      // 异步文件选择框选中的待加载壁纸文件列表
+	pendingWallpaperFolder string        // 异步文件夹选择框选中的待加载壁纸目录
+	pendingEdgeOp          pendingEdgeOp // 待延迟执行的边缘状态条窗口缩放操作（规避 Paint 内 SetWindowPos 同步重入崩溃）
+	pendingEdgeDir         string        // 待收缩停靠的屏幕边缘方向
+	pendingEdgeFrame       ui.Rect       // 待缩放/恢复参考的正常窗口矩形
+	pendingTopmostSet      bool          // 是否存在待延迟同步的窗口置顶状态
+	pendingTopmostVal      bool          // 待设置的窗口置顶开关值
+	lastAlarmActive        bool          // 上一帧是否处于闹钟/倒计时响铃状态（用于边沿触发安全唤醒窗口）
 
 	ActiveTab Tab  // 当前激活的功能标签页
 	IsPopout  bool // 是否处于紧凑型悬浮小窗模式
@@ -78,11 +96,13 @@ type AppState struct {
 	SavedNormalFrame             ui.Rect // 进入边缘状态条前保存的正常窗口矩形
 	SuppressEdgeBarUntilMoveAway bool    // 点击“恢复正常”按钮后，在窗口移出边缘前暂时屏蔽自动收缩
 
-	// 开机自动启动、窗口置顶与全局系统字体同步钩子（测试可注入自定义回调）
-	AutostartHook  func(enabled bool) error
-	TopmostHook    func(enabled bool)
-	FontFamilyHook func(family string)
-	topmostSynced  bool // 是否已在窗口首帧完成初始置顶状态同步
+	// 开机自动启动、窗口置顶、全局系统字体与边缘状态条缩放钩子（测试可注入自定义回调）
+	AutostartHook     func(enabled bool) error
+	TopmostHook       func(enabled bool)
+	FontFamilyHook    func(family string)
+	ShrinkWindowHook  func(edge string, normalFrame ui.Rect)
+	RestoreWindowHook func(savedFrame ui.Rect)
+	topmostSynced     bool // 是否已在窗口首帧完成初始置顶状态同步
 
 	// 系统字体库惰性缓存与分页浏览状态（仅在首次访问时读取一次系统字体，渲染帧内零开销）
 	systemFontsLoaded  bool     // 是否已读取并过滤当前电脑已安装的字体列表
@@ -351,16 +371,28 @@ func (a *AppState) QueueWallpaperFolder(dir string) {
 	a.Invalidate()
 }
 
-// ProcessPendingWake 在 UI 主线程的 OnWake 回调中安全消费跨线程唤醒事件（恢复窗口、加载新选中的壁纸/文件夹）。
+// ProcessPendingWake 在 UI 主线程的 OnWake 回调中安全消费跨线程唤醒事件与延迟窗口操作
+// （恢复显示主窗口、加载壁纸、执行边缘状态条缩放/恢复、同步窗口置顶状态）。
+// 所有可能向 Win32 窗口同步派发 WM_SIZE/WM_WINDOWPOSCHANGED 的原生 API 均统一在此处（Paint/flex.View.Draw 之外）执行，
+// 彻底杜绝绘制帧内重入导致 flex.Frame 节点缓冲损坏或数组越界闪退。
 // ProcessPendingWake runs on the window thread inside OnWake before painting.
 func (a *AppState) ProcessPendingWake() {
 	a.wakeMu.Lock()
 	showWin := a.pendingShowWindow
 	files := a.pendingWallpaperFiles
 	folder := a.pendingWallpaperFolder
+	edgeOp := a.pendingEdgeOp
+	edgeDir := a.pendingEdgeDir
+	edgeFrame := a.pendingEdgeFrame
+	topmostSet := a.pendingTopmostSet
+	topmostVal := a.pendingTopmostVal
 	a.pendingShowWindow = false
 	a.pendingWallpaperFiles = nil
 	a.pendingWallpaperFolder = ""
+	a.pendingEdgeOp = pendingEdgeNone
+	a.pendingEdgeDir = ""
+	a.pendingEdgeFrame = ui.Rect{}
+	a.pendingTopmostSet = false
 	a.wakeMu.Unlock()
 
 	if showWin && a.Window != nil {
@@ -377,6 +409,44 @@ func (a *AppState) ProcessPendingWake() {
 	if folder != "" {
 		_, _ = a.Wallpaper.LoadFolder(folder)
 		a.Persist()
+	}
+	switch edgeOp {
+	case pendingEdgeShrink:
+		if a.ShrinkWindowHook != nil {
+			a.ShrinkWindowHook(edgeDir, edgeFrame)
+		} else if platformShrinkWindowToEdgeBar(edgeDir, edgeFrame) {
+			// 本次收缩在鼠标拖拽模态循环期间触发，已发送 WM_CANCELMODE 终止拖拽；
+			// 安排一次性 45ms 兜底校验（非轮询），防止系统拖动收尾覆盖刚缩小的状态条尺寸。
+			dirCopy := edgeDir
+			frameCopy := edgeFrame
+			time.AfterFunc(45*time.Millisecond, func() {
+				a.wakeMu.Lock()
+				if a.pendingEdgeOp == pendingEdgeNone {
+					a.pendingEdgeOp = pendingEdgeVerifyShrink
+					a.pendingEdgeDir = dirCopy
+					a.pendingEdgeFrame = frameCopy
+				}
+				a.wakeMu.Unlock()
+				a.Invalidate()
+			})
+		}
+	case pendingEdgeVerifyShrink:
+		if a.IsEdgeBar && a.ShrinkWindowHook == nil {
+			platformEnsureEdgeBarSize(edgeDir, edgeFrame)
+		}
+	case pendingEdgeRestore:
+		if a.RestoreWindowHook != nil {
+			a.RestoreWindowHook(edgeFrame)
+		} else {
+			platformRestoreWindowFromEdgeBar(edgeFrame)
+		}
+	}
+	if topmostSet {
+		if a.TopmostHook != nil {
+			a.TopmostHook(topmostVal)
+		} else {
+			platformSetWindowTopmost(topmostVal)
+		}
 	}
 }
 
@@ -483,16 +553,23 @@ func (a *AppState) SetAutoStart(enabled bool) {
 	}
 }
 
-// SetTopmost 更新“窗口置顶锁定”设置并立即调用操作系统底层 API 将主窗口设为总在最前 (HWND_TOPMOST) 或取消置顶。
+// SetTopmost 更新“窗口置顶锁定”设置并调度操作系统底层 API 将主窗口设为总在最前 (HWND_TOPMOST) 或取消置顶。
+// 真实桌面环境下通过 wakeMu + Invalidate 延迟至 OnWake 执行，避免在 Paint 绘制期间同步触发 Win32 窗口消息重入。
 func (a *AppState) SetTopmost(enabled bool) {
 	a.UpdateSettings(func(s *storage.Settings) {
 		s.Topmost = enabled
 	})
 	a.topmostSynced = true
 	if a.TopmostHook != nil {
+		a.wakeMu.Lock()
+		a.pendingTopmostSet = false
+		a.wakeMu.Unlock()
 		a.TopmostHook(enabled)
 	} else {
-		platformSetWindowTopmost(enabled)
+		a.wakeMu.Lock()
+		a.pendingTopmostSet = true
+		a.pendingTopmostVal = enabled
+		a.wakeMu.Unlock()
 	}
 	a.Invalidate()
 }
@@ -502,9 +579,16 @@ func (a *AppState) SyncTopmost() {
 	enabled := a.Store.GetPrefs().Topmost
 	a.topmostSynced = true
 	if a.TopmostHook != nil {
+		a.wakeMu.Lock()
+		a.pendingTopmostSet = false
+		a.wakeMu.Unlock()
 		a.TopmostHook(enabled)
-	} else {
-		platformSetWindowTopmost(enabled)
+	} else if enabled {
+		a.wakeMu.Lock()
+		a.pendingTopmostSet = true
+		a.pendingTopmostVal = true
+		a.wakeMu.Unlock()
+		a.Invalidate()
 	}
 }
 
@@ -566,7 +650,9 @@ func (a *AppState) ApplyDigitsFont(b flex.Box) flex.Box {
 	return b
 }
 
-// EnterEdgeBar 进入屏幕边缘精简状态条模式，并在桌面环境下将窗口自动缩小为顶部/边缘横条。
+// EnterEdgeBar 进入屏幕边缘精简状态条模式，并异步调度将桌面窗口缩小为顶部/边缘紧凑横条。
+// 原生窗口缩放（SetWindowPos）严格延迟到 OnWake（ProcessPendingWake）中执行，避免在 Paint/flex.View.Draw
+// 期间同步触发 WM_SIZE 造成 Paint 重入并破坏外层布局缓冲引发闪退。
 func (a *AppState) EnterEdgeBar(edge string) {
 	if a.License != nil && !a.License.IsFeatureUnlocked(time.Now()) {
 		return
@@ -581,15 +667,24 @@ func (a *AppState) EnterEdgeBar(edge string) {
 	}
 	a.IsEdgeBar = true
 	a.DockedEdge = edge
-	platformShrinkWindowToEdgeBar(edge, a.SavedNormalFrame)
+	a.wakeMu.Lock()
+	a.pendingEdgeOp = pendingEdgeShrink
+	a.pendingEdgeDir = edge
+	a.pendingEdgeFrame = a.SavedNormalFrame
+	a.wakeMu.Unlock()
 	a.Invalidate()
 }
 
 // ExitEdgeBar 退出屏幕边缘状态条模式，恢复正常窗口界面与尺寸，并设置防抖锁避免立即再次触发收缩。
+// 原生窗口尺寸恢复同样延迟到 OnWake（ProcessPendingWake）中执行，防止 Paint 内同步触发 WM_SIZE 重入。
 func (a *AppState) ExitEdgeBar() {
 	a.IsEdgeBar = false
 	a.SuppressEdgeBarUntilMoveAway = true
-	platformRestoreWindowFromEdgeBar(a.SavedNormalFrame)
+	a.wakeMu.Lock()
+	a.pendingEdgeOp = pendingEdgeRestore
+	a.pendingEdgeDir = ""
+	a.pendingEdgeFrame = a.SavedNormalFrame
+	a.wakeMu.Unlock()
 	a.Invalidate()
 }
 
@@ -606,6 +701,17 @@ func (a *AppState) HandleFrameChange(frame ui.Rect) {
 		return
 	}
 	if a.IsEdgeBar {
+		// 防自愈保护：若处于状态条模式期间被系统拖动收尾意外拉回大尺寸，预约一次尺寸锁稳校验
+		if frame.Height > 220 {
+			a.wakeMu.Lock()
+			if a.pendingEdgeOp == pendingEdgeNone {
+				a.pendingEdgeOp = pendingEdgeVerifyShrink
+				a.pendingEdgeDir = a.DockedEdge
+				a.pendingEdgeFrame = a.SavedNormalFrame
+			}
+			a.wakeMu.Unlock()
+			a.Invalidate()
+		}
 		return
 	}
 
@@ -613,7 +719,7 @@ func (a *AppState) HandleFrameChange(frame ui.Rect) {
 	edge := DetectScreenEdge(frame, workArea)
 	if edge == "" {
 		a.LastNormalFrame = frame
-		if IsClearlyInsideScreen(frame, workArea) {
+		if a.SuppressEdgeBarUntilMoveAway && IsAwayFromEdge(frame, workArea, a.DockedEdge) {
 			a.SuppressEdgeBarUntilMoveAway = false
 		}
 		return
