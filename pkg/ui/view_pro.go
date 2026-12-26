@@ -115,13 +115,7 @@ func DrawTrialExpiredLockout(f *flex.Frame, state *AppState, theme ui.Theme) {
 				state.Persist()
 			}
 			if f.Button(IDBtnLockoutExit, state.T("pro.lockout_exit")).Small().Secondary().Clicked() {
-				state.ForceQuit = true
-				if state.Window != nil {
-					state.Window.Close()
-				}
-				if state.Application != nil {
-					state.Application.Quit()
-				}
+				state.RequestCloseWindow()
 			}
 
 			f.Spacer()

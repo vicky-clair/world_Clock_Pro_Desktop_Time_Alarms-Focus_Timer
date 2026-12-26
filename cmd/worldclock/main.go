@@ -30,7 +30,11 @@ func main() {
 		_ = ui.SyncSystemAutostart(true)
 	}
 
-	// 2. 严禁程序多开：通过 Viva 的 singleinstance 建立命名互斥锁与进程间通信 (IPC)。
+	// 2. 先构建 Viva 窗口配置（初始化 state.Invalidator），再注册单实例 IPC 回调，消除启动窗口期的并发读写竞态
+	var canvas vui.Canvas
+	cfg := ui.NewAppConfig(state)
+
+	// 3. 严禁程序多开：通过 Viva 的 singleinstance 建立命名互斥锁与进程间通信 (IPC)。
 	// Disallow running multiple instances: if another copy is already running,
 	// notify the primary instance to show/focus its window and exit cleanly.
 	claim, primary, err := singleinstance.SingleInstance("com.xiaoru.clockdesktop.v1", os.Args[1:], func(args []string) {
@@ -42,10 +46,6 @@ func main() {
 		return
 	}
 	defer claim.Close()
-
-	// 3. 构建 Viva 窗口配置与绘制管线
-	var canvas vui.Canvas
-	cfg := ui.NewAppConfig(state)
 
 	// 4. 启动桌面应用程序事件循环、打开主窗口并注册系统托盘图标
 	if err := app.RunApplication(func(application *app.Application) error {
@@ -83,6 +83,7 @@ func main() {
 							state.ActiveTab = ui.TabSettings
 							state.ResetScroll()
 							win.Show()
+							state.Invalidate()
 						},
 					},
 					{

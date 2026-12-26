@@ -2541,3 +2541,15 @@ func TestPersistAndAutostartErrorsRecorded(t *testing.T) {
 		t.Fatal("expected Persist() failure on directory path to record LastError")
 	}
 }
+
+func TestCeilToSecondNeverRoundsIntoPast(t *testing.T) {
+	base := time.Date(2026, 12, 26, 10, 0, 5, 0, time.UTC)
+	if got := ceilToSecond(base); !got.Equal(base) {
+		t.Fatalf("expected exact second %v unchanged, got %v", base, got)
+	}
+	subHalf := base.Add(250 * time.Millisecond)
+	want := base.Add(time.Second)
+	if got := ceilToSecond(subHalf); !got.Equal(want) {
+		t.Fatalf("expected %v to ceil to %v (not round down), got %v", subHalf, want, got)
+	}
+}

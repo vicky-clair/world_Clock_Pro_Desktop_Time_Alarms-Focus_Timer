@@ -79,6 +79,7 @@ type AppState struct {
 	bgTimerTarget          time.Time     // 当前已预约的唤醒目标时间（用于同目标去重，避免每帧重复分配 Timer）
 	wakeMu                 sync.Mutex    // 保护跨线程唤醒队列与延迟窗口操作队列的互斥锁
 	pendingShowWindow      bool          // 是否存在待处理的恢复显示主窗口请求
+	pendingCloseWindow     bool          // 是否存在待延迟执行的关闭主窗口并退出请求（避免 Paint 内同步 Close 重入）
 	pendingWallpaperFiles  []string      // 异步文件选择框选中的待加载壁纸文件列表
 	pendingWallpaperFolder string        // 异步文件夹选择框选中的待加载壁纸目录
 	pendingEdgeOp          pendingEdgeOp // 待延迟执行的边缘状态条窗口缩放操作（规避 Paint 内 SetWindowPos 同步重入崩溃）
@@ -373,6 +374,15 @@ func (a *AppState) RequestShowWindow() {
 	a.Invalidate()
 }
 
+// RequestCloseWindow 将关闭窗口并退出应用的请求延迟至 OnWake 执行，避免在 Paint/flex.View.Draw 期间同步触发 Win32 WM_CLOSE 重入。
+func (a *AppState) RequestCloseWindow() {
+	a.ForceQuit = true
+	a.wakeMu.Lock()
+	a.pendingCloseWindow = true
+	a.wakeMu.Unlock()
+	a.Invalidate()
+}
+
 // QueueWallpaperFiles 将异步文件选择框选中的图片路径列表入队，交由 UI 主线程加载。
 // QueueWallpaperFiles queues selected wallpaper file paths from an async file dialog for the UI thread.
 func (a *AppState) QueueWallpaperFiles(paths []string) {
@@ -405,6 +415,7 @@ func (a *AppState) QueueWallpaperFolder(dir string) {
 func (a *AppState) ProcessPendingWake() {
 	a.wakeMu.Lock()
 	showWin := a.pendingShowWindow
+	closeWin := a.pendingCloseWindow
 	files := a.pendingWallpaperFiles
 	folder := a.pendingWallpaperFolder
 	edgeOp := a.pendingEdgeOp
@@ -413,6 +424,7 @@ func (a *AppState) ProcessPendingWake() {
 	topmostSet := a.pendingTopmostSet
 	topmostVal := a.pendingTopmostVal
 	a.pendingShowWindow = false
+	a.pendingCloseWindow = false
 	a.pendingWallpaperFiles = nil
 	a.pendingWallpaperFolder = ""
 	a.pendingEdgeOp = pendingEdgeNone
@@ -421,6 +433,15 @@ func (a *AppState) ProcessPendingWake() {
 	a.pendingTopmostSet = false
 	a.wakeMu.Unlock()
 
+	if closeWin {
+		if a.Window != nil {
+			a.Window.Close()
+		}
+		if a.Application != nil {
+			a.Application.Quit()
+		}
+		return
+	}
 	if showWin && a.Window != nil {
 		a.Window.Show()
 	}
@@ -449,9 +470,12 @@ func (a *AppState) ProcessPendingWake() {
 			if a.edgeVerifyTimer != nil {
 				a.edgeVerifyTimer.Stop()
 			}
-			a.edgeVerifyTimer = time.AfterFunc(45*time.Millisecond, func() {
+			var verifyTimer *time.Timer
+			verifyTimer = time.AfterFunc(45*time.Millisecond, func() {
 				a.wakeMu.Lock()
-				a.edgeVerifyTimer = nil
+				if a.edgeVerifyTimer == verifyTimer {
+					a.edgeVerifyTimer = nil
+				}
 				if a.pendingEdgeOp == pendingEdgeNone {
 					a.pendingEdgeOp = pendingEdgeVerifyShrink
 					a.pendingEdgeDir = dirCopy
@@ -460,6 +484,7 @@ func (a *AppState) ProcessPendingWake() {
 				a.wakeMu.Unlock()
 				a.Invalidate()
 			})
+			a.edgeVerifyTimer = verifyTimer
 			a.wakeMu.Unlock()
 		}
 	case pendingEdgeVerifyShrink:
@@ -575,7 +600,10 @@ func (a *AppState) SchedulePreciseWake(target time.Time) {
 	a.bgTimerTarget = target
 	a.bgTimer = time.AfterFunc(delay, func() {
 		a.bgTimerMu.Lock()
-		a.bgTimerTarget = time.Time{}
+		if a.bgTimerTarget.Equal(target) {
+			a.bgTimerTarget = time.Time{}
+			a.bgTimer = nil
+		}
 		a.bgTimerMu.Unlock()
 		a.Invalidate()
 	})
@@ -592,8 +620,18 @@ func (a *AppState) CancelPreciseWake() {
 	a.bgTimerTarget = time.Time{}
 }
 
+// ceilToSecond 将目标时间向上取整至整秒，既保持连续 Paint 帧的目标时间戳稳定以配合去重，
+// 又确保结果绝不早于真实到期时刻（杜绝到期前最后 500ms 向下取整导致 delay<=0 空转）。
+func ceilToSecond(t time.Time) time.Time {
+	trunc := t.Truncate(time.Second)
+	if !t.Equal(trunc) {
+		return trunc.Add(time.Second)
+	}
+	return trunc
+}
+
 // NextWakeDeadline 计算所有已启用闹钟、运行中倒计时、活动番茄钟以及睡眠定时的最早到期时刻。
-// 对运行中倒计时/番茄/睡眠的到期时刻按整秒对齐，确保连续 Paint 帧中目标时间戳稳定以配合去重。
+// 对运行中倒计时/番茄/睡眠的到期时刻向上对齐整秒，确保连续 Paint 帧中目标时间戳稳定且不早于实际到期点。
 func (a *AppState) NextWakeDeadline(now time.Time) (time.Time, bool) {
 	var earliest time.Time
 	consider := func(t time.Time) {
@@ -613,7 +651,7 @@ func (a *AppState) NextWakeDeadline(now time.Time) (time.Time, bool) {
 	if a.TimerMgr != nil {
 		for _, tm := range a.TimerMgr.Timers() {
 			if tm.State == timer.StateRunning && tm.Remaining > 0 {
-				consider(now.Add(tm.Remaining).Round(time.Second))
+				consider(ceilToSecond(now.Add(tm.Remaining)))
 			}
 		}
 	}
@@ -622,13 +660,13 @@ func (a *AppState) NextWakeDeadline(now time.Time) (time.Time, bool) {
 		if st == tracker.StatusWorking || st == tracker.StatusShortBreak || st == tracker.StatusBigBreak {
 			_, _, _, rem := a.Tracker.Stats()
 			if rem > 0 {
-				consider(now.Add(rem).Round(time.Second))
+				consider(ceilToSecond(now.Add(rem)))
 			}
 		}
 	}
 	if a.Sleep != nil {
 		if rem := a.Sleep.Remaining(now); rem > 0 {
-			consider(now.Add(rem).Round(time.Second))
+			consider(ceilToSecond(now.Add(rem)))
 		}
 	}
 	return earliest, !earliest.IsZero()

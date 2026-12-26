@@ -2,7 +2,7 @@
 
 > **Governance Framework**: EGM Mode B (Full 13-Phase Lifecycle)  
 > **Last Updated**: 2026-12-26  
-> **Code Baseline Commit**: `1d3da0e` (`main`, Phase 8 `M0` + `M1` + `M2` completed & verified in working tree; uncommitted awaiting user approval)
+> **Code Baseline Commit**: `03349c0` (`main` + Phase 9–13 QA/Audit/Release/Drift/Next-Version docs & Phase 10.5 hotfix verified in working tree)
 
 ---
 
@@ -18,12 +18,12 @@
 | **Phase 5** | Resolution & Convergence | **Completed & Approved** | [`docs/audits/review-resolution.md`](./docs/audits/review-resolution.md), `PROJECT-STATUS.md`, converged architecture & ADRs |
 | **Phase 6** | Development Roadmap & Tasks | **Completed & Approved** | [`docs/development/milestones.md`](./docs/development/milestones.md), [`development-roadmap.md`](./docs/development/development-roadmap.md), [`task-breakdown.md`](./docs/development/task-breakdown.md) |
 | **Phase 7** | Agent Engineering Standards | **Completed & Approved** | [`AGENTS.md`](./AGENTS.md) (20-section Viva + EGM Mode B governance specification) |
-| **Phase 8** | Controlled Milestone Execution | **Completed (Awaiting Gate)** | `M0` (`TASK-001`–`005`), `M1` (`TASK-006`–`009`), `M2` (`TASK-010`–`011`) all completed & verified |
-| **Phase 9** | Quality Assurance | `Pending Approval` | `docs/qa/{test-plan,test-report,known-issues}.md` |
-| **Phase 10** | Independent Code Quality Review | `Pending` | `docs/audits/code-quality-report.md` |
-| **Phase 11** | Release Readiness & Delivery | `Pending` | `docs/release/{release-checklist,release-notes,deployment-guide}.md` |
-| **Phase 12** | Architecture & Doc Drift Check | `Pending` | `docs/audits/architecture-drift-report.md` |
-| **Phase 13** | Next-Version Iteration Plan | `Pending` | `docs/requirements/next-version-requirements.md`, `docs/development/next-version-plan.md` |
+| **Phase 8** | Controlled Milestone Execution | **Completed & Approved** | Committed & pushed at `03349c0` (`M0`+`M1`+`M2`, `TASK-001`–`011`) |
+| **Phase 9** | Quality Assurance | **Completed & Approved** | [`docs/qa/test-plan.md`](./docs/qa/test-plan.md), [`test-report.md`](./docs/qa/test-report.md), [`known-issues.md`](./docs/qa/known-issues.md) |
+| **Phase 10** | Independent Code Quality Review | **Completed & Approved (Hotfix Verified)** | [`docs/audits/code-quality-report.md`](./docs/audits/code-quality-report.md) (`CQ-002`–`005` & hermetic weather test fixed and `-race` verified) |
+| **Phase 11** | Release Readiness & Delivery | **Completed & Approved** | [`docs/release/release-checklist.md`](./docs/release/release-checklist.md), [`release-notes.md`](./docs/release/release-notes.md), [`deployment-guide.md`](./docs/release/deployment-guide.md) |
+| **Phase 12** | Architecture & Doc Drift Check | **Completed & Approved** | [`docs/audits/architecture-drift-report.md`](./docs/audits/architecture-drift-report.md); reconciled [`docs/SITEMAP.md`](./docs/SITEMAP.md) & [`pkg/README.md`](./pkg/README.md) (`CQ-007` resolved) |
+| **Phase 13** | Next-Version Iteration Plan | **Completed (EGM Mode B Closed)** | [`docs/requirements/next-version-requirements.md`](./docs/requirements/next-version-requirements.md), [`docs/development/next-version-plan.md`](./docs/development/next-version-plan.md) |
 
 ---
 

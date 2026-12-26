@@ -51,16 +51,34 @@ func TestWeatherService(t *testing.T) {
 		t.Errorf("expected Rainy for WMO code 63, got %v %s", condRain, iconRain)
 	}
 
-	// Test CoordResolver injection and EnsureFresh
+	// Test CoordResolver injection and EnsureFresh (isolated via local httptest server)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"current":{"temperature_2m":21.5,"relative_humidity_2m":48,"weather_code":0,"wind_speed_10m":11.2}}`))
+	}))
+	defer srv.Close()
+	svc.baseURL = srv.URL
+
 	svc.SetCoordResolver(func(cityID string) (float64, float64, bool) {
 		if cityID == "beijing" {
 			return 39.9042, 116.4074, true
 		}
 		return 0, 0, false
 	})
-	snapBeijing := svc.EnsureFresh("beijing", nil)
+	done := make(chan struct{}, 1)
+	snapBeijing := svc.EnsureFresh("beijing", func() {
+		select {
+		case done <- struct{}{}:
+		default:
+		}
+	})
 	if snapBeijing.CityID != "beijing" {
 		t.Fatalf("expected beijing snapshot, got %+v", snapBeijing)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for mock weather fetch")
 	}
 }
 
