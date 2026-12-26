@@ -60,16 +60,24 @@ func DrawTimers(f *flex.Frame, state *AppState, theme ui.Theme) {
 				f.Text(state.T("timer.title")).FontSize(20).Bold().Color(theme.Foreground)
 				f.Spacer()
 				if f.Button(IDBtnOpenTimerModal, state.T("timer.new_custom")).Small().Clicked() {
-					state.ShowTimerModal = true
-					state.EditingTimerID = ""
-					state.TimerNameField.SetText("")
-					state.TimerModalHours = 0
-					state.TimerModalMinutes = 15
-					state.TimerModalSeconds = 0
+					if !state.IsProUnlocked(state.Now) && len(timers) >= 1 {
+						state.ShowProModal = true
+					} else {
+						state.ShowTimerModal = true
+						state.EditingTimerID = ""
+						state.TimerNameField.SetText("")
+						state.TimerModalHours = 0
+						state.TimerModalMinutes = 15
+						state.TimerModalSeconds = 0
+					}
 				}
 				if f.Button(IDBtnAddTimerCustom, state.T("timer.add_10m")).Small().Outline().Clicked() {
-					state.TimerMgr.AddTimer("Quick 10m", 10*time.Minute)
-					state.Persist()
+					if !state.IsProUnlocked(state.Now) && len(timers) >= 1 {
+						state.ShowProModal = true
+					} else {
+						state.TimerMgr.AddTimer("Quick 10m", 10*time.Minute)
+						state.Persist()
+					}
 				}
 			})
 

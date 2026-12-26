@@ -64,7 +64,7 @@ func main() {
 
 		// 注册系统托盘图标与右键菜单（支持点击图标显示主窗口、从托盘彻底退出程序）
 		_, _ = application.AddStatusItem(app.StatusItemConfig{
-			Tooltip: "小瑞综合时钟桌面 (Xiaoru Integrated Clock Desktop)",
+			Tooltip: "小瑞实用综合桌面时钟 (Xiaoru Practical Desktop Clock)",
 			Icon:    ui.BuildStatusIcon(),
 			OnClick: func(app.StatusClick) {
 				win.Show()

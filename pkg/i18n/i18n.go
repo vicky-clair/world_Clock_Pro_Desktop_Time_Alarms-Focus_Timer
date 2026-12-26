@@ -1,4 +1,4 @@
-// Package i18n 提供简体中文 (zh)、英文 (en) 与日文 (ja) 的全量界面翻译词典及本地化日期格式化工具。
+// Package i18n 提供简体中文 (zh)、繁体中文 (zh-TW)、英文 (en) 与日文 (ja) 的全量界面翻译词典、系统语言自动识别及本地化日期格式化工具。
 package i18n
 
 // Language 标识应用支持的界面语言代码。
@@ -6,9 +6,10 @@ package i18n
 type Language string
 
 const (
-	LangEN Language = "en" // 英文 (English)
-	LangZH Language = "zh" // 简体中文
-	LangJA Language = "ja" // 日文 (日本語)
+	LangEN   Language = "en"    // 英文 (English)
+	LangZH   Language = "zh"    // 简体中文
+	LangZHTW Language = "zh-TW" // 繁體中文
+	LangJA   Language = "ja"    // 日文 (日本語)
 )
 
 // Languages 返回所有支持的语言代码及其原生显示名称列表。
@@ -21,8 +22,9 @@ func Languages() []struct {
 		Code Language
 		Name string
 	}{
-		{LangEN, "English"},
 		{LangZH, "简体中文"},
+		{LangZHTW, "繁體中文"},
+		{LangEN, "English"},
 		{LangJA, "日本語"},
 	}
 }
@@ -34,20 +36,21 @@ var messages = map[Language]map[string]string{
 		"common.off": "OFF",
 
 		// Navigation
-		"nav.clock":      "Clock",
-		"nav.world":      "World",
-		"nav.alarms":     "Alarms",
-		"nav.timers":     "Timers",
-		"nav.tracker":    "Tracker",
-		"nav.sleep":      "Sleep",
-		"nav.news":       "On This Day",
-		"nav.settings":   "Settings",
-		"nav.pro_trial":  "👑 Pro (Trial %dd)",
-		"nav.pro_active": "👑 Pro Active",
-		"nav.pin_on":     "📌 Pinned",
-		"nav.pin_off":    "📌 Pin",
-		"nav.popout":     "↗ Popout",
-		"nav.restore":    "Restore ↙",
+		"nav.clock":       "Clock",
+		"nav.world":       "World",
+		"nav.alarms":      "Alarms",
+		"nav.timers":      "Timers",
+		"nav.tracker":     "Tracker",
+		"nav.sleep":       "Sleep",
+		"nav.news":        "On This Day",
+		"nav.settings":    "Settings",
+		"nav.pro_trial":   "👑 Pro (Trial %dd)",
+		"nav.pro_active":  "👑 Pro Active",
+		"nav.pro_expired": "👑 Upgrade Pro",
+		"nav.pin_on":      "📌 Pinned",
+		"nav.pin_off":     "📌 Pin",
+		"nav.popout":      "↗ Popout",
+		"nav.restore":     "Restore ↙",
 
 		// Main Clock & Weather
 		"clock.24h":             "24-Hour",
@@ -294,6 +297,9 @@ var messages = map[Language]map[string]string{
 		"pro.lockout_title":           "🔒 7-Day Free Trial Has Ended",
 		"pro.lockout_desc":            "Thank you for trying Xiaoru Integrated Clock Desktop! Your 7-day free trial has expired. To continue using all clock, alarm, world time, and timer features, please subscribe to a Pro plan.",
 		"pro.lockout_exit":            "✕ Exit Application",
+		"pro.gate_title":              "👑 Pro Feature — 7-Day Free Trial Ended",
+		"pro.gate_desc":               "Basic Clock, 2 World Cities, 1 Alarm, 1 Timer & Stopwatch remain free forever. Upgrade to Pro to unlock Wallpaper Carousel, Popout/Edge Bar, 193-Country World Clock, Pomodoro Tracker, and Sleep White Noise.",
+		"pro.gate_btn":                "👑 View Pro Plans (¥3/mo • ¥28/yr)",
 		"pro.benefits_title":          "✨ Included Pro Features (All Unlocked):",
 		"pro.benefit_1":               "• Dual Solar & Lunar Calendar, 24 Solar Terms, World & Tech Holidays",
 		"pro.benefit_2":               "• Screen-Edge Auto-Shrink Status Bar & Launch at System Startup",
@@ -458,20 +464,21 @@ var messages = map[Language]map[string]string{
 		"common.off": "否",
 
 		// Navigation
-		"nav.clock":      "时钟",
-		"nav.world":      "世界时钟",
-		"nav.alarms":     "闹钟",
-		"nav.timers":     "计时器",
-		"nav.tracker":    "时间追踪",
-		"nav.sleep":      "睡眠模式",
-		"nav.news":       "历史上的今天",
-		"nav.settings":   "设置",
-		"nav.pro_trial":  "👑 试用 %d 天 · Pro",
-		"nav.pro_active": "👑 Pro 会员",
-		"nav.pin_on":     "📌 已置顶",
-		"nav.pin_off":    "📌 置顶",
-		"nav.popout":     "↗ 悬浮时钟",
-		"nav.restore":    "还原窗口 ↙",
+		"nav.clock":       "时钟",
+		"nav.world":       "世界时钟",
+		"nav.alarms":      "闹钟",
+		"nav.timers":      "计时器",
+		"nav.tracker":     "时间追踪",
+		"nav.sleep":       "睡眠模式",
+		"nav.news":        "历史上的今天",
+		"nav.settings":    "设置",
+		"nav.pro_trial":   "👑 试用 %d 天 · Pro",
+		"nav.pro_active":  "👑 Pro 会员",
+		"nav.pro_expired": "👑 升级 Pro",
+		"nav.pin_on":      "📌 已置顶",
+		"nav.pin_off":     "📌 置顶",
+		"nav.popout":      "↗ 悬浮时钟",
+		"nav.restore":     "还原窗口 ↙",
 
 		// Main Clock & Weather
 		"clock.24h":             "24小时制",
@@ -715,7 +722,7 @@ var messages = map[Language]map[string]string{
 		"settings.subtab_clock":       "⏰ 时钟",
 		"settings.subtab_pro":         "👑 会员",
 		"settings.subtab_about":       "ℹ️ 关于",
-		"pro.title":                   "👑 小瑞综合时钟桌面 — 会员与试用",
+		"pro.title":                   "👑 小瑞实用综合桌面时钟 — 会员与试用",
 		"pro.subtitle":                "新用户享 7 天全功能免费试用 • 当前为完整测试版本，无需付费即可正常使用并测试全部功能",
 		"pro.close":                   "关闭 ✕",
 		"pro.status_trial":            "🎁 7天全功能免费试用中（剩余 %d 天）• 全部功能已无限制开放",
@@ -743,8 +750,11 @@ var messages = map[Language]map[string]string{
 		"pro.notice_trial":            "✅ 已重置为全新「7 天免费试用」状态（剩余 7 天，全部功能已解锁）！",
 		"pro.notice_full":             "✅ 已切换为「永久免付费完整测试版」状态，所有功能无限制开放！",
 		"pro.lockout_title":           "🔒 7 天全功能免费试用已结束",
-		"pro.lockout_desc":            "感谢您体验小瑞综合时钟桌面！您的 7 天全功能免费试用期已结束。为继续使用公历/农历大时钟、全球 193 国世界时钟、闹钟、倒计时与白噪音，请开通 Pro 订阅方案。",
+		"pro.lockout_desc":            "感谢您体验小瑞实用综合桌面时钟！您的 7 天全功能免费试用期已结束。为继续使用公历/农历大时钟、全球 193 国世界时钟、闹钟、倒计时与白噪音，请开通 Pro 订阅方案。",
 		"pro.lockout_exit":            "✕ 退出应用程序",
+		"pro.gate_title":              "👑 Pro 专属功能 — 7 天免费试用已结束",
+		"pro.gate_desc":               "基础数字时钟、2 个世界城市、1 个闹钟、1 个倒计时与秒表永久免费保留！升级 Pro 即可解锁海量壁纸轮播、悬浮窗/边缘状态条、全球 193 国世界时钟、番茄专注与助眠白噪音。",
+		"pro.gate_btn":                "👑 查看 Pro 方案（¥3/月 · ¥28/年）",
 		"pro.benefits_title":          "✨ Pro 会员包含的全部核心权益（当前已全部解锁）：",
 		"pro.benefit_1":               "• 公历+农历双历超大字显示、世界各国节日、二十四节气与网络特色节日",
 		"pro.benefit_2":               "• 窗口靠近屏幕边缘自动缩小为精简时间日期状态条 + 开机自动启动",
@@ -800,7 +810,7 @@ var messages = map[Language]map[string]string{
 		"settings.close_minimize":     "🗕 最小化到后台托盘",
 		"settings.close_exit":         "✕ 直接关闭退出程序",
 		"settings.autostart":          "开机自动启动",
-		"settings.autostart_desc":     "选择是否在登录电脑操作系统时自动启动 小瑞综合时钟桌面：",
+		"settings.autostart_desc":     "选择是否在登录电脑操作系统时自动启动 小瑞实用综合桌面时钟：",
 		"settings.autostart_on":       "当前状态: 已启用",
 		"settings.autostart_off":      "当前状态: 不启用",
 		"settings.autostart_enable":   "✅ 启用开机自启",
@@ -835,11 +845,11 @@ var messages = map[Language]map[string]string{
 		"settings.bars_all_desc":      "一键同时显示或隐藏主窗口及悬浮时钟的顶部与底部状态栏，尽享极简纯粹浮动大字时钟。",
 		"settings.bars_all_show":      "✅ 显示全部状态栏",
 		"settings.bars_all_hide":      "🚫 隐藏全部状态栏",
-		"settings.about":              "关于 小瑞综合时钟桌面",
+		"settings.about":              "关于 小瑞实用综合桌面时钟",
 		"settings.about_arch":         "渲染架构：Viva UI（Go 语言原生 Direct3D 11 / DirectWrite 硬件加速）",
 		"settings.about_idle":         "零轮询待机：按秒/分边界精准唤醒，空闲时后台零 CPU 占用",
 		"settings.about_wp":           "壁纸轮播引擎：支持 5 种画面适配、毛玻璃透光卡片与按需单帧解码",
-		"settings.about_ver":          "小瑞综合时钟桌面 • 版本 v1.0",
+		"settings.about_ver":          "小瑞实用综合桌面时钟 • 版本 v1.0.1",
 		"settings.font_preview_title": "实时字体效果预览",
 		"settings.font_family_title":  "应用全局字体 (调取系统内字体库)",
 		"settings.font_family_desc":   "直接调取电脑操作系统内安装的字体作为应用全局字体（同时作用于所有界面文字与时钟数字）：",
@@ -882,20 +892,21 @@ var messages = map[Language]map[string]string{
 		"common.off": "いいえ",
 
 		// Navigation
-		"nav.clock":      "時計",
-		"nav.world":      "世界時計",
-		"nav.alarms":     "アラーム",
-		"nav.timers":     "タイマー",
-		"nav.tracker":    "トラッカー",
-		"nav.sleep":      "睡眠モード",
-		"nav.news":       "今日は何の日",
-		"nav.settings":   "設定",
-		"nav.pro_trial":  "👑 試用 %d 日 · Pro",
-		"nav.pro_active": "👑 Pro 会員",
-		"nav.pin_on":     "📌 最前面",
-		"nav.pin_off":    "📌 固定",
-		"nav.popout":     "↗ ポップアウト",
-		"nav.restore":    "復元 ↙",
+		"nav.clock":       "時計",
+		"nav.world":       "世界時計",
+		"nav.alarms":      "アラーム",
+		"nav.timers":      "タイマー",
+		"nav.tracker":     "トラッカー",
+		"nav.sleep":       "睡眠モード",
+		"nav.news":        "今日は何の日",
+		"nav.settings":    "設定",
+		"nav.pro_trial":   "👑 試用 %d 日 · Pro",
+		"nav.pro_active":  "👑 Pro 会員",
+		"nav.pro_expired": "👑 Proへアップグレード",
+		"nav.pin_on":      "📌 最前面",
+		"nav.pin_off":     "📌 固定",
+		"nav.popout":      "↗ ポップアウト",
+		"nav.restore":     "復元 ↙",
 
 		// Main Clock & Weather
 		"clock.24h":             "24時間表示",
@@ -1219,6 +1230,9 @@ var messages = map[Language]map[string]string{
 		"pro.lockout_title":           "🔒 7日間の無料トライアルが終了しました",
 		"pro.lockout_desc":            "小瑞総合時計デスクトップ をご利用いただきありがとうございます。7日間の無料体験期間が終了しました。時計、世界時計、アラーム、タイマー、環境音を継続してご利用いただくには、Proプランへの登録が必要です。",
 		"pro.lockout_exit":            "✕ アプリケーションを終了",
+		"pro.gate_title":              "👑 Pro限定機能 — 7日間の無料体験が終了しました",
+		"pro.gate_desc":               "基本のデジタル時計、世界都市2件、アラーム1件、タイマー1件、ストップウォッチは引き続き無料でご利用いただけます。Proにアップグレードすると壁紙スライドショー、ミニ時計/画面端バー、193カ国世界時計、ポモドーロ、睡眠環境音が解放されます。",
+		"pro.gate_btn":                "👑 Proプランを見る（¥3/月・¥28/年）",
 		"pro.benefits_title":          "✨ Pro 会員特典一覧（現在すべて利用可能）：",
 		"pro.benefit_1":               "• 太陽暦・旧暦デュアル特大表示、二十四節気、世界の祝日＆ネット記念日",
 		"pro.benefit_2":               "• 画面端でのミニバー自動縮小＆OS起動時の自動実行",
@@ -1322,7 +1336,7 @@ func T(lang Language, key string) string {
 // FormatDateLocalized formats date based on locale and full/short preference.
 func FormatDateLocalized(lang Language, month int, day int, year int, weekday int, full bool) string {
 	switch lang {
-	case LangZH:
+	case LangZH, LangZHTW:
 		cnWeekdays := []string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}
 		w := cnWeekdays[weekday%7]
 		if full {

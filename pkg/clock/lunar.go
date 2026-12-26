@@ -222,7 +222,7 @@ func FormatDualCalendar(t time.Time, lang string) (solarStr string, lunarStr str
 	lunar := ConvertToLunar(t)
 
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		weekdayCN := []string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}[int(t.Weekday())%7]
 		solarStr = fmt.Sprintf("📅 公历：%d年%02d月%02d日 %s", t.Year(), int(t.Month()), t.Day(), weekdayCN)
 		lunarStr = fmt.Sprintf("🌙 %s", lunar.FormatZH())

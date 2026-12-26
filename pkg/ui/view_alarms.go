@@ -75,7 +75,11 @@ func DrawAlarms(f *flex.Frame, state *AppState, theme ui.Theme) {
 			f.Text(state.T("alarm.title")).FontSize(22).Bold().Color(theme.Foreground)
 			f.Spacer()
 			if f.Button(IDBtnNewAlarmModal, state.T("alarm.new_alarm")).Clicked() {
-				state.ShowNewAlarmModal = true
+				if !state.IsProUnlocked(state.Now) && len(state.Scheduler.Alarms()) >= 1 {
+					state.ShowProModal = true
+				} else {
+					state.ShowNewAlarmModal = true
+				}
 			}
 		})
 

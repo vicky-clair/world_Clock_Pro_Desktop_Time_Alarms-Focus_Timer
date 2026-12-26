@@ -9,6 +9,22 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+// DrawProFeatureGate 在 7 天免费试用结束后点击 Pro 专属页面（番茄专注、助眠白噪音）时渲染温和的升级引导卡片，
+// 保持顶部导航与基础免费时钟完全可用，避免粗暴锁屏导致卸载与差评。
+func DrawProFeatureGate(f *flex.Frame, state *AppState, theme ui.Theme) {
+	f.Column().Fill().Pad(28).Justify(flex.Center).Items(flex.Center).Gap(16).Children(func() {
+		f.Column().MaxWidth(580).FillWidth().Pad(24).Background(theme.Card).Radius(14).Border(1, theme.Primary).Gap(14).Items(flex.Center).Children(func() {
+			f.Text(state.T("pro.gate_title")).FontSize(20).Bold().Color(theme.Primary)
+			f.Text(state.T("pro.gate_desc")).FontSize(13).Color(theme.Foreground)
+			if f.Button(IDBtnOpenProFromGate, state.T("pro.gate_btn")).Clicked() {
+				state.ShowProModal = true
+				state.License.ClearNotice()
+				state.ResetScroll()
+			}
+		})
+	})
+}
+
 // DrawProModal 在顶部导航栏点击“👑 Pro 会员 / 试用 X 天”按钮时渲染全屏/模态订阅与试用中心视图。
 // DrawProModal renders the Pro Subscription & 7-Day Free Trial modal view.
 func DrawProModal(f *flex.Frame, state *AppState, theme ui.Theme) {
@@ -111,6 +127,7 @@ func DrawTrialExpiredLockout(f *flex.Frame, state *AppState, theme ui.Theme) {
 				state.Persist()
 			}
 			if f.Button(IDBtnProManage, state.T("pro.manage_btn")).Small().Secondary().Clicked() {
+				openExternalURL(license.MicrosoftServicesURL)
 				state.License.RestorePurchases(state.Now)
 				state.Persist()
 			}

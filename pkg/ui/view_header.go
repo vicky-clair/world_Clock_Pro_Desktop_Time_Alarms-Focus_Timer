@@ -130,7 +130,9 @@ func DrawHeader(f *flex.Frame, state *AppState, theme ui.Theme) {
 
 		// Pro 会员订阅与 7 天免费试用醒目入口按钮（符合微软应用商店显著位置展示规范）
 		proLabel := state.T("nav.pro_active")
-		if state.License.Plan() == license.PlanTrial {
+		if !state.IsProUnlocked(state.Now) {
+			proLabel = state.T("nav.pro_expired")
+		} else if state.License.Plan() == license.PlanTrial {
 			proLabel = fmt.Sprintf(state.T("nav.pro_trial"), state.License.TrialDaysRemaining(state.Now))
 		}
 		btnPro := f.Button(TabProID, proLabel).Small()
@@ -161,12 +163,16 @@ func DrawHeader(f *flex.Frame, state *AppState, theme ui.Theme) {
 			state.SetTopmost(!topmost)
 		}
 
-		// 桌面悬浮小窗切换按钮
+		// 桌面悬浮小窗切换按钮（试用过期未付费时引导升级 Pro）
 		if f.Button(TabPopoutID, state.T("nav.popout")).Outline().Small().Clicked() {
-			state.ShowProModal = false
-			state.IsPopout = true
-			state.ActiveTab = TabPopout
-			state.Persist()
+			if !state.IsProUnlocked(state.Now) {
+				state.ShowProModal = true
+			} else {
+				state.ShowProModal = false
+				state.IsPopout = true
+				state.ActiveTab = TabPopout
+				state.Persist()
+			}
 		}
 	})
 }

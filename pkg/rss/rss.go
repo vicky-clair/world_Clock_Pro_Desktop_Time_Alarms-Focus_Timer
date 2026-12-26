@@ -215,7 +215,7 @@ func (s *FeedStore) FetchHistoryToday(ctx context.Context, month, day int, lang 
 		return fetchWikipediaHistory(subCtx, client, wikiFmt, wikiLang, month, day)
 	}
 
-	if lang == "zh" {
+	if lang == "zh" || lang == "zh-TW" {
 		if items, err := callBaidu(); err == nil && len(items) > 0 {
 			return items, "百度百科 API (baike.baidu.com)", nil
 		}

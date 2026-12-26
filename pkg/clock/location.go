@@ -23,7 +23,7 @@ type SystemLocation struct {
 // CountryName 根据当前界面语言 ("zh", "en", "ja") 返回所在国家/地区的本地化名称。
 func (s SystemLocation) CountryName(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		return s.CountryZH
 	case "ja":
 		return s.CountryJA
@@ -35,7 +35,7 @@ func (s SystemLocation) CountryName(lang string) string {
 // CityName 根据当前界面语言 ("zh", "en", "ja") 返回所在时区代表城市的本地化名称。
 func (s SystemLocation) CityName(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		return s.CityZH
 	case "ja":
 		return s.CityJA
@@ -47,7 +47,7 @@ func (s SystemLocation) CityName(lang string) string {
 // FormatBadge 返回用于主时钟和悬浮窗展示的“所在国家/地区 • 本地时区”完整徽章文本。
 func (s SystemLocation) FormatBadge(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		return fmt.Sprintf("📍 所在国家/地区：%s · %s (%s)", s.CountryZH, s.CityZH, s.UTCOffset)
 	case "ja":
 		return fmt.Sprintf("📍 現在の国・地域：%s · %s (%s)", s.CountryJA, s.CityJA, s.UTCOffset)

@@ -152,8 +152,12 @@ func drawSettingsWallpaper(f *flex.Frame, state *AppState, theme ui.Theme, cfg s
 			}
 			if btn.Clicked() {
 				newEnabled := !wpCfg.Enabled
-				state.Wallpaper.SetEnabled(newEnabled)
-				state.Persist()
+				if newEnabled && !state.IsProUnlocked(state.Now) {
+					state.ShowProModal = true
+				} else {
+					state.Wallpaper.SetEnabled(newEnabled)
+					state.Persist()
+				}
 			}
 		})
 
@@ -577,6 +581,18 @@ func drawSettingsLanguage(f *flex.Frame, state *AppState, theme ui.Theme, cfg st
 			if btnZH.Clicked() {
 				state.UpdateSettings(func(s *storage.Settings) {
 					s.Language = string(i18n.LangZH)
+				})
+			}
+
+			btnZHTW := f.Button(IDLangZHTW, "🌐 繁體中文")
+			if currentLang == i18n.LangZHTW {
+				btnZHTW.Outline()
+			} else {
+				btnZHTW.Secondary()
+			}
+			if btnZHTW.Clicked() {
+				state.UpdateSettings(func(s *storage.Settings) {
+					s.Language = string(i18n.LangZHTW)
 				})
 			}
 

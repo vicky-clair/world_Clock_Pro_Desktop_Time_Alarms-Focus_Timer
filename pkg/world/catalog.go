@@ -21,7 +21,7 @@ type City struct {
 // LocalizedCountry returns the country name in the requested language ("zh", "ja", "en").
 func (c City) LocalizedCountry(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		if c.CountryZH != "" {
 			return c.CountryZH
 		}
@@ -37,7 +37,7 @@ func (c City) LocalizedCountry(lang string) string {
 			return c.Country
 		}
 	}
-	if lang == "zh" && c.CountryZH != "" {
+	if (lang == "zh" || lang == "zh-TW") && c.CountryZH != "" {
 		return c.CountryZH
 	}
 	if c.Country != "" {
@@ -49,7 +49,7 @@ func (c City) LocalizedCountry(lang string) string {
 // LocalizedName returns the city/capital name in the requested language ("zh", "ja", "en").
 func (c City) LocalizedName(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		if c.NameZH != "" {
 			return c.NameZH
 		}
@@ -65,7 +65,7 @@ func (c City) LocalizedName(lang string) string {
 			return c.Name
 		}
 	}
-	if lang == "zh" && c.NameZH != "" {
+	if (lang == "zh" || lang == "zh-TW") && c.NameZH != "" {
 		return c.NameZH
 	}
 	if c.Name != "" {
@@ -77,7 +77,7 @@ func (c City) LocalizedName(lang string) string {
 // LocalizedContinent returns the continent name in the requested language.
 func (c City) LocalizedContinent(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		switch c.Continent {
 		case "Asia", "亚洲":
 			return "亚洲"

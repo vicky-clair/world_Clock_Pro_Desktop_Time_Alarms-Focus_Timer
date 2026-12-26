@@ -27,7 +27,11 @@ func DrawWorldClock(f *flex.Frame, state *AppState, theme ui.Theme) {
 			f.Text(meta.LocationText).FontSize(12).Color(theme.Primary)
 			f.Spacer()
 			if f.Button(IDBtnAddCityModal, state.T("world.add_city")).Clicked() {
-				state.ShowAddCityModal = true
+				if !state.IsProUnlocked(state.Now) && len(state.World.Cities()) >= 2 {
+					state.ShowProModal = true
+				} else {
+					state.ShowAddCityModal = true
+				}
 			}
 		})
 

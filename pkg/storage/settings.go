@@ -82,7 +82,7 @@ func DefaultSettings() Settings {
 		PopoutMode:      false,
 		PopoutPosition:  PopoutPosCenter,
 		TempFahrenheit:  false,
-		Language:        "zh", // 默认使用简体中文界面
+		Language:        "", // 空字符串表示首次启动时自动识别操作系统语言（支持 简体中文 / 繁體中文 / 日本語 / English）
 		Wallpaper:       wallpaper.DefaultConfig(),
 		ClockFontSize:   64,
 		ClockFontColor:  "white",

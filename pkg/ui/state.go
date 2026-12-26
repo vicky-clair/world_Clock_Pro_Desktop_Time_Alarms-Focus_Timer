@@ -295,12 +295,24 @@ func NewAppState(store *storage.Store) *AppState {
 	return st
 }
 
-// Lang 返回当前选中的界面显示语言（默认回退为简体中文；使用 GetPrefs 零切片分配读取）。
-// Lang returns current selected language.
+// IsProUnlocked 判断当前是否处于 7 天全功能免费试用期内或已开通 Pro 会员。
+// 当试用期结束且未付费时返回 false，应用自动优雅降级为免费基础版（保留基础时钟、2 城市、1 闹钟、1 倒计时与秒表）。
+func (a *AppState) IsProUnlocked(now time.Time) bool {
+	if a.License == nil {
+		return true
+	}
+	if now.IsZero() {
+		now = a.Now
+	}
+	return a.License.IsFeatureUnlocked(now)
+}
+
+// Lang 返回当前选中的界面显示语言（未手动指定时自动检测操作系统语言；使用 GetPrefs 零切片分配读取）。
+// Lang returns current selected language, auto-detecting OS language when unset.
 func (a *AppState) Lang() i18n.Language {
 	l := i18n.Language(a.Store.GetPrefs().Language)
 	if l == "" {
-		return i18n.LangZH
+		return i18n.DetectSystemLanguage()
 	}
 	return l
 }

@@ -20,9 +20,51 @@ func TestTranslations(t *testing.T) {
 		t.Errorf("expected 時計, got %s", s)
 	}
 
+	// Traditional Chinese check
+	if s := T(LangZHTW, "nav.clock"); s != "時鐘" {
+		t.Errorf("expected 時鐘, got %s", s)
+	}
+
+	// Verify 100% key parity between LangZH and LangZHTW
+	for k := range messages[LangZH] {
+		if _, ok := messages[LangZHTW][k]; !ok {
+			t.Errorf("missing LangZHTW translation for key %q", k)
+		}
+	}
+
 	// Fallback to English for missing key in JA
 	if s := T(LangJA, "nonexistent_key_xyz"); s != "nonexistent_key_xyz" {
 		t.Errorf("expected fallback to key name, got %s", s)
+	}
+}
+
+func TestNormalizeLanguageTag(t *testing.T) {
+	tests := []struct {
+		tag  string
+		want Language
+	}{
+		{"zh-CN", LangZH},
+		{"zh_SG.UTF-8", LangZH},
+		{"zh-Hans", LangZH},
+		{"zh-TW", LangZHTW},
+		{"zh-HK", LangZHTW},
+		{"zh-MO", LangZHTW},
+		{"zh-Hant-TW", LangZHTW},
+		{"ja-JP", LangJA},
+		{"ja", LangJA},
+		{"en-US", LangEN},
+		{"fr-FR", LangEN},
+		{"", LangEN},
+	}
+	for _, tc := range tests {
+		if got := NormalizeLanguageTag(tc.tag); got != tc.want {
+			t.Errorf("NormalizeLanguageTag(%q) = %q, want %q", tc.tag, got, tc.want)
+		}
+	}
+	// DetectSystemLanguage must always return one of the 4 supported languages
+	sys := DetectSystemLanguage()
+	if sys != LangZH && sys != LangZHTW && sys != LangJA && sys != LangEN {
+		t.Fatalf("unexpected DetectSystemLanguage() result: %q", sys)
 	}
 }
 

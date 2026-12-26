@@ -212,20 +212,22 @@ var (
 	IDSettingsTabAbout     = Tree.ID(featSetting, "subtab-about")     // ℹ️ 关于（含架构说明与版本号）
 
 	// Pro 会员订阅与 7 天试用中心按钮 (Pro Subscription & Trial Center Controls)
-	IDBtnCloseProModal  = Tree.ID(featPro, "btn-close-pro-modal")   // 关闭 Pro 订阅面板按钮
-	IDBtnProSubMonthly  = Tree.ID(featPro, "btn-pro-sub-monthly")   // 开通按月订阅 (¥3/月) 按钮
-	IDBtnProSubYearly   = Tree.ID(featPro, "btn-pro-sub-yearly")    // 开通按年订阅 (¥28/年) 按钮
-	IDBtnProRestore     = Tree.ID(featPro, "btn-pro-restore")       // 恢复购买 / 刷新授权按钮
-	IDBtnProManage      = Tree.ID(featPro, "btn-pro-manage")        // 管理或取消订阅 (Microsoft Store) 按钮
-	IDBtnProSimTrial    = Tree.ID(featPro, "btn-pro-sim-trial")     // 测试切换：重置为 7 天免费试用态
-	IDBtnProSimFullTest = Tree.ID(featPro, "btn-pro-sim-full-test") // 测试切换：切换为永久免付完整测试版
-	IDBtnLockoutExit    = Tree.ID(featPro, "btn-lockout-exit")      // 试用期结束全屏锁定屏障：退出程序按钮
-	IDScrollLockout     = Tree.ID(featPro, "scroll-lockout")        // 试用期结束全屏锁定屏障：滚动容器
+	IDBtnCloseProModal   = Tree.ID(featPro, "btn-close-pro-modal")   // 关闭 Pro 订阅面板按钮
+	IDBtnProSubMonthly   = Tree.ID(featPro, "btn-pro-sub-monthly")   // 开通按月订阅 (¥3/月) 按钮
+	IDBtnProSubYearly    = Tree.ID(featPro, "btn-pro-sub-yearly")    // 开通按年订阅 (¥28/年) 按钮
+	IDBtnProRestore      = Tree.ID(featPro, "btn-pro-restore")       // 恢复购买 / 刷新授权按钮
+	IDBtnProManage       = Tree.ID(featPro, "btn-pro-manage")        // 管理或取消订阅 (Microsoft Store) 按钮
+	IDBtnProSimTrial     = Tree.ID(featPro, "btn-pro-sim-trial")     // 测试切换：重置为 7 天免费试用态
+	IDBtnProSimFullTest  = Tree.ID(featPro, "btn-pro-sim-full-test") // 测试切换：切换为永久免付完整测试版
+	IDBtnLockoutExit     = Tree.ID(featPro, "btn-lockout-exit")      // 试用期结束锁定页退出程序按钮
+	IDBtnOpenProFromGate = Tree.ID(featPro, "btn-pro-gate")          // Pro 专属功能拦截卡片一键打开订阅弹窗
+	IDScrollLockout      = Tree.ID(featPro, "scroll-lockout")        // 试用期结束全屏锁定屏障：滚动容器
 
 	// 界面语言切换按钮 (Language Controls)
-	IDLangZH = Tree.ID(featSetting, "lang-zh") // 切换为简体中文
-	IDLangEN = Tree.ID(featSetting, "lang-en") // 切换为英文 (English)
-	IDLangJA = Tree.ID(featSetting, "lang-ja") // 切换为日文 (日本語)
+	IDLangZH   = Tree.ID(featSetting, "lang-zh")    // 切换为简体中文
+	IDLangZHTW = Tree.ID(featSetting, "lang-zh-tw") // 切换为繁體中文
+	IDLangEN   = Tree.ID(featSetting, "lang-en")    // 切换为英文 (English)
+	IDLangJA   = Tree.ID(featSetting, "lang-ja")    // 切换为日文 (日本語)
 
 	// 壁纸与轮播图控制按钮 (Wallpaper Controls)
 	IDWallpaperToggle          = Tree.ID(featSetting, "wp-toggle")           // 启用/关闭自定义背景壁纸开关

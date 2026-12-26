@@ -84,6 +84,11 @@ func (info Info) FormatBadge(lang string) string {
 			return fmt.Sprintf("🌐 IP 所在国家：%s (%s)", info.Country, ipStr)
 		}
 		return fmt.Sprintf("🌐 IP 所在国家：%s", info.Country)
+	case "zh-TW":
+		if ipStr != "" {
+			return fmt.Sprintf("🌐 IP 所在國家/地區：%s (%s)", info.Country, ipStr)
+		}
+		return fmt.Sprintf("🌐 IP 所在國家/地區：%s", info.Country)
 	case "ja":
 		if ipStr != "" {
 			return fmt.Sprintf("🌐 IP の国：%s (%s)", info.Country, ipStr)
@@ -125,10 +130,10 @@ func blockHTTPSDowngrade(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// localizeCountryName 按 ISO 3166-1 alpha-2 国家码将英文国家名本地化为简体中文或日文；未命中时保留上游原值。
+// localizeCountryName 按 ISO 3166-1 alpha-2 国家码将英文国家名本地化为简体中文、繁体中文或日文；未命中时保留上游原值。
 func localizeCountryName(code, fallback, lang string) string {
 	code = strings.ToUpper(strings.TrimSpace(code))
-	if code == "" || (lang != "zh" && lang != "ja") {
+	if code == "" || (lang != "zh" && lang != "zh-TW" && lang != "ja") {
 		return fallback
 	}
 	zhMap := map[string]string{
@@ -138,6 +143,14 @@ func localizeCountryName(code, fallback, lang string) string {
 		"IN": "印度", "BR": "巴西", "NL": "荷兰", "CH": "瑞士", "SE": "瑞典",
 		"IT": "意大利", "ES": "西班牙", "MY": "马来西亚", "TH": "泰国", "VN": "越南",
 		"ID": "印度尼西亚", "PH": "菲律宾", "AE": "阿联酋", "IE": "爱尔兰",
+	}
+	zhtwMap := map[string]string{
+		"CN": "中國", "US": "美國", "JP": "日本", "GB": "英國", "SG": "新加坡",
+		"HK": "香港", "TW": "台灣", "MO": "澳門", "KR": "韓國", "DE": "德國",
+		"FR": "法國", "CA": "加拿大", "AU": "澳洲", "NZ": "紐西蘭", "RU": "俄羅斯",
+		"IN": "印度", "BR": "巴西", "NL": "荷蘭", "CH": "瑞士", "SE": "瑞典",
+		"IT": "義大利", "ES": "西班牙", "MY": "馬來西亞", "TH": "泰國", "VN": "越南",
+		"ID": "印尼", "PH": "菲律賓", "AE": "阿聯酋", "IE": "愛爾蘭",
 	}
 	jaMap := map[string]string{
 		"CN": "中国", "US": "アメリカ", "JP": "日本", "GB": "イギリス", "SG": "シンガポール",
@@ -149,6 +162,10 @@ func localizeCountryName(code, fallback, lang string) string {
 	}
 	if lang == "zh" {
 		if v, ok := zhMap[code]; ok {
+			return v
+		}
+	} else if lang == "zh-TW" {
+		if v, ok := zhtwMap[code]; ok {
 			return v
 		}
 	} else if lang == "ja" {

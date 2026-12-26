@@ -147,14 +147,22 @@ func DrawMainClock(f *flex.Frame, state *AppState, theme ui.Theme) {
 				}
 
 				if f.Button(IDBtnQuickPopout, state.T("clock.popout_mode")).Secondary().Clicked() {
-					state.IsPopout = true
-					state.ActiveTab = TabPopout
-					state.Persist()
+					if !state.IsProUnlocked(state.Now) {
+						state.ShowProModal = true
+					} else {
+						state.IsPopout = true
+						state.ActiveTab = TabPopout
+						state.Persist()
+					}
 				}
 
 				if cfg.EdgeDockEnabled {
 					if f.Button(IDBtnQuickEdgeBar, state.T("clock.edge_bar_mode")).Outline().Clicked() {
-						state.EnterEdgeBar("top")
+						if !state.IsProUnlocked(state.Now) {
+							state.ShowProModal = true
+						} else {
+							state.EnterEdgeBar("top")
+						}
 					}
 				}
 			})

@@ -5,7 +5,6 @@ import (
 	"os"
 	"time"
 
-	"worldclock/pkg/alarm"
 	"worldclock/pkg/clock"
 	"worldclock/pkg/sleep"
 	"worldclock/pkg/storage"
@@ -18,7 +17,7 @@ import (
 )
 
 // AppWindowTitle 是应用主窗口的唯一共享标题常量（供 Viva Window Title 与 Win32 FindWindowW 统一引用，防止漂移）。
-const AppWindowTitle = "小瑞综合时钟桌面 | Xiaoru Integrated Clock Desktop"
+const AppWindowTitle = "小瑞实用综合桌面时钟 | Xiaoru Practical Desktop Clock"
 
 // NewAppConfig 构建 小瑞综合时钟桌面 (Xiaoru Integrated Clock Desktop) 应用的 Viva 窗口配置、绘制回调与生命周期钩子。
 // NewAppConfig creates the Viva app configuration for Xiaoru Integrated Clock Desktop.
@@ -55,29 +54,26 @@ func NewAppConfig(state *AppState) app.Config {
 		wpEnabled, wpCardOpacity := state.Wallpaper.RenderParams()
 		theme := BuildTheme(settings.Theme, wpEnabled, wpCardOpacity, settings.UIFontColor)
 
-		// 3. 授权状态检查：若处于 7 天试用期内、已开通 Pro 订阅或处于免付测试版模式，正常开放功能；
-		// 若 7 天试用期已结束且未订阅，判定为试用过期锁定状态。
-		unlocked := state.License != nil && state.License.IsFeatureUnlocked(now)
+		// 3. 授权状态检查：7 天试用期内或已开通 Pro 会员时 unlocked == true；
+		// 试用期满未付费时优雅降级为免费基础版（保留基础时钟、2 世界城市、1 闹钟、1 倒计时与秒表，锁定壁纸轮播/悬浮窗/边缘条/番茄/白噪音）。
+		unlocked := state.IsProUnlocked(now)
+		if !unlocked {
+			wpEnabled = false
+			theme = BuildTheme(settings.Theme, false, wpCardOpacity, settings.UIFontColor)
+		}
 
-		// 4. 驱动后台任务与闹钟调度器轮询检查（试用过期锁定状态下静音并暂停所有后台提醒）
-		var ringing *alarm.RingingAlarm
+		// 4. 驱动后台任务与闹钟调度器（免费基础版仍保证闹钟与倒计时可靠触发；Pro 专属的番茄钟与睡眠白噪音在未订阅时静音暂停）
+		ringing := state.Scheduler.CheckTriggers(now)
+		timerRunning, timerRinging := state.TimerMgr.TickAll(now)
 		var trackerChanged bool
 		var slState sleep.State
 		var slVol float32
 		var slSound sleep.AmbientSound
-		var timerRunning, timerRinging bool
 
 		if unlocked {
-			ringing = state.Scheduler.CheckTriggers(now)
 			trackerChanged = state.Tracker.Update(now)
 			slState, slVol = state.Sleep.Update(now)
 			_, slSound, _ = state.Sleep.Info()
-			timerRunning, timerRinging = state.TimerMgr.TickAll(now)
-		} else {
-			// 试用过期锁死状态：强制停止一切正在播放的音频
-			if state.Audio != nil {
-				state.Audio.Stop()
-			}
 		}
 
 		// 4b. 同步闹钟响铃、倒计时到期提醒与睡眠环境白噪音的硬件音频输出状态
@@ -88,11 +84,11 @@ func NewAppConfig(state *AppState) app.Config {
 		} else if timerRinging {
 			alarmSound = "Digital Bell"
 		}
-		sleepPlaying := slState == sleep.StateActive || slState == sleep.StateFading
-		if state.Audio != nil && unlocked {
+		sleepPlaying := unlocked && (slState == sleep.StateActive || slState == sleep.StateFading)
+		if state.Audio != nil {
 			state.Audio.SyncState(alarmActive, alarmSound, sleepPlaying, string(slSound), slVol)
 			// 当番茄工作法阶段（专注 <-> 休息）切换且未开启勿扰模式时，触发单次柔和风铃提示音
-			if trackerChanged && !state.Tracker.Config().DoNotDisturb && !alarmActive && !sleepPlaying {
+			if unlocked && trackerChanged && !state.Tracker.Config().DoNotDisturb && !alarmActive && !sleepPlaying {
 				state.Audio.PreviewAlarm("Gentle Chime")
 			}
 		}
@@ -111,7 +107,7 @@ func NewAppConfig(state *AppState) app.Config {
 
 		// 5. 仅在毫秒级秒表运行时启用 40ms (~25 FPS) 高频重绘；
 		// 倒计时与番茄钟仅按整秒刷新，避免无意义的 25 FPS 空转。
-		fastTick := unlocked && state.Stopwatch.State() == timer.StateRunning
+		fastTick := state.Stopwatch.State() == timer.StateRunning
 		pomodoroActive := false
 		if unlocked {
 			trStatus := state.Tracker.Status()
@@ -125,22 +121,20 @@ func NewAppConfig(state *AppState) app.Config {
 		if fastTick {
 			canvas.RequestFrameIn(40 * time.Millisecond) // 仅秒表运行期间按 40ms (~25 fps) 刷新
 		} else {
-			needSecond := settings.ShowSeconds || sleepPlaying || (unlocked && (timerRunning || pomodoroActive))
+			needSecond := settings.ShowSeconds || sleepPlaying || timerRunning || pomodoroActive
 			delay := clock.NextBoundaryDelay(now, needSecond)
-			if wpDelay := state.Wallpaper.NextSlideDelay(now); wpDelay > 0 && wpDelay < delay {
-				delay = wpDelay
+			if unlocked {
+				if wpDelay := state.Wallpaper.NextSlideDelay(now); wpDelay > 0 && wpDelay < delay {
+					delay = wpDelay
+				}
 			}
 			canvas.RequestFrameIn(delay)
 		}
 
 		// 6b. 后台精准定时唤醒双重保障：为闹钟、运行中倒计时、番茄钟与睡眠定时中最早到期项预约单次去重唤醒，
 		// 确保即使窗口被隐藏（Hide 到系统托盘）、没有任何用户交互，也能在到点时刻精准唤醒触发：
-		if unlocked {
-			if nextWake, ok := state.NextWakeDeadline(now); ok {
-				state.SchedulePreciseWake(nextWake)
-			} else {
-				state.CancelPreciseWake()
-			}
+		if nextWake, ok := state.NextWakeDeadline(now); ok {
+			state.SchedulePreciseWake(nextWake)
 		} else {
 			state.CancelPreciseWake()
 		}
@@ -154,17 +148,18 @@ func NewAppConfig(state *AppState) app.Config {
 
 		// 8. 绘制声明式 Flex UI 组件树
 		state.View.Draw(canvas, theme, bounds, func(f *flex.Frame) {
-			// ★★★ 核心授权拦截：7 天免费试用期到期强制全屏锁死屏障 ★★★
-			// 若当前 7 天试用期已耗尽且未订阅（且非免付测试版），强制锁死一切主界面与功能，
-			// 禁止使用时钟、世界时钟、闹钟、倒计时、番茄钟、白噪音、贴边条或悬浮小窗，
-			// 仅展示全屏订阅锁定屏障，杜绝任何免费白嫖使用。
+			// 方案 1 优雅降级：7 天试用到期未付费时，退出 Pro 专属的边缘状态条与悬浮小窗，保留基础免费桌面时钟与导航，
+			// 并对 Pro 专属页面（番茄专注、助眠白噪音）与配额超限操作展示温和的 Pro 升级引导卡。
 			if !unlocked {
 				if state.IsEdgeBar {
 					state.ExitEdgeBar()
 				}
-				state.IsPopout = false
-				DrawTrialExpiredLockout(f, state, theme)
-				return
+				if state.IsPopout {
+					state.IsPopout = false
+					if state.ActiveTab == TabPopout {
+						state.ActiveTab = TabClock
+					}
+				}
 			}
 
 			if state.IsEdgeBar {
@@ -177,13 +172,13 @@ func NewAppConfig(state *AppState) app.Config {
 			}
 
 			f.Column().Fill().Children(func() {
-				// 顶部全局导航栏与响铃提醒横幅：当设置开启顶部状态栏隐藏且处于主时钟或悬浮时钟时自动隐藏（响铃或模态时强制保障显示）
-				showHeader := !settings.HideHeader || (state.ActiveTab != TabClock && state.ActiveTab != TabPopout) || state.Scheduler.Ringing() != nil || state.ShowProModal
+				// 顶部全局导航栏与响铃提醒横幅：未订阅免费模式下始终保持顶部栏可见以便随时一键升级 Pro
+				showHeader := !unlocked || !settings.HideHeader || (state.ActiveTab != TabClock && state.ActiveTab != TabPopout) || state.Scheduler.Ringing() != nil || state.ShowProModal
 				if showHeader {
 					DrawHeader(f, state, theme)
 				}
 
-				// 若用户点击了顶部“👑 Pro 会员 / 试用 X 天”按钮，优先展示 Pro 订阅与试用中心模态页
+				// 若用户点击了顶部“👑 Pro 会员 / 试用 X 天 / 升级 Pro”按钮，优先展示 Pro 订阅与试用中心模态页
 				if state.ShowProModal {
 					f.Column().Fill().Children(func() {
 						DrawProModal(f, state, theme)
@@ -203,9 +198,17 @@ func NewAppConfig(state *AppState) app.Config {
 					case TabTimers:
 						DrawTimers(f, state, theme)
 					case TabTracker:
-						DrawTracker(f, state, theme)
+						if !unlocked {
+							DrawProFeatureGate(f, state, theme)
+						} else {
+							DrawTracker(f, state, theme)
+						}
 					case TabSleep:
-						DrawSleepMode(f, state, theme)
+						if !unlocked {
+							DrawProFeatureGate(f, state, theme)
+						} else {
+							DrawSleepMode(f, state, theme)
+						}
 					case TabNews:
 						DrawNews(f, state, theme)
 					case TabSettings:
@@ -315,16 +318,16 @@ func BuildStatusIcon() app.StatusIcon {
 			off := (y*sz + x) * 4
 			if dist2 <= rOuter*rOuter {
 				if dist2 >= rInner*rInner {
-					// Olive-gold rim (#8F9779)
-					rgba[off+0] = 0x8F
-					rgba[off+1] = 0x97
-					rgba[off+2] = 0x79
+					// Luminous gold bezel (#F4B83A)
+					rgba[off+0] = 0xF4
+					rgba[off+1] = 0xB8
+					rgba[off+2] = 0x3A
 					rgba[off+3] = 0xFF
 				} else {
-					// Dark clock face (#181F1C)
-					rgba[off+0] = 0x18
-					rgba[off+1] = 0x1F
-					rgba[off+2] = 0x1C
+					// Deep emerald-obsidian clock face (#0E262C)
+					rgba[off+0] = 0x0E
+					rgba[off+1] = 0x26
+					rgba[off+2] = 0x2C
 					rgba[off+3] = 0xFF
 				}
 			}

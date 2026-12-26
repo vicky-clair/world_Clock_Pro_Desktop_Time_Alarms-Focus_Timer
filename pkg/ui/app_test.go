@@ -666,6 +666,18 @@ func TestLanguageSwitching(t *testing.T) {
 		t.Fatal("expected '世界时钟' label in Chinese UI")
 	}
 
+	// 1b. Switch to Traditional Chinese (zh-TW)
+	if !clickID(t, driver, IDLangZHTW) {
+		t.Fatal("failed to click zh-TW language button")
+	}
+	if state.Lang() != "zh-TW" {
+		t.Fatalf("expected zh-TW language, got %s", state.Lang())
+	}
+	snapZHTW := driver.Snapshot()
+	if !hasLabel(snapZHTW, "時鐘") {
+		t.Fatal("expected '時鐘' label in Traditional Chinese UI")
+	}
+
 	// 2. Switch to Japanese (JA)
 	if !clickID(t, driver, IDLangJA) {
 		t.Fatal("failed to click JA language button")
@@ -2012,45 +2024,55 @@ func TestTrialExpiredLockoutEnforced(t *testing.T) {
 		t.Fatal("expected IsFeatureUnlocked to be false after 8 days")
 	}
 
-	// 3. Verify that the UI displays the Lockout View and hides all normal tabs
-	snapLockout := driver.Snapshot()
-	if !hasLabel(snapLockout, "7 天全功能免费试用已结束") {
-		var lbls []string
-		for _, l := range snapLockout.Labels {
-			lbls = append(lbls, l.Value)
-		}
-		t.Fatalf("expected lockout header '7 天全功能免费试用已结束', got labels: %v", lbls)
+	// 3. Verify graceful Freemium degradation (Plan 1):
+	// Basic Clock and top navigation remain accessible, while header shows "升级 Pro"
+	snapDegraded := driver.Snapshot()
+	if !hasLabel(snapDegraded, "升级 Pro") {
+		t.Fatal("expected '升级 Pro' badge in header after trial expires")
 	}
-	// Normal navigation tabs should be completely absent from hit targets
-	for _, hit := range snapLockout.Hits {
-		if hit.ID == TabClockID || hit.ID == TabWorldID || hit.ID == TabAlarmsID || hit.ID == TabTimersID {
-			t.Fatalf("normal navigation tab %v should NOT be rendered when locked out", hit.ID)
-		}
+	if !hasHitID(snapDegraded, TabClockID) || !hasHitID(snapDegraded, TabWorldID) {
+		t.Fatal("expected basic navigation tabs to remain usable in free basic mode")
 	}
 
-	// 4. Verify clicking '退出应用程序' (IDBtnLockoutExit) triggers application exit
-	if !clickID(t, driver, IDBtnLockoutExit) {
-		t.Fatal("failed to click IDBtnLockoutExit")
+	// 4. Pro-only Popout button must open Pro upgrade modal instead of entering Popout
+	if !clickID(t, driver, TabPopoutID) {
+		t.Fatal("failed to click TabPopoutID")
 	}
-	if !state.ForceQuit {
-		t.Fatal("expected ForceQuit to be true after clicking exit on lockout screen")
+	if !state.ShowProModal || state.IsPopout {
+		t.Fatalf("expected Pro modal to open and IsPopout=false when trial expired, got ShowProModal=%v IsPopout=%v", state.ShowProModal, state.IsPopout)
+	}
+	clickID(t, driver, IDBtnCloseProModal)
+
+	// 5. Pro-only tab (Sleep) displays friendly Pro Feature Gate card; clicking gate button opens Pro modal
+	if !clickID(t, driver, TabSleepID) {
+		t.Fatal("failed to click TabSleepID")
+	}
+	if !hasLabel(driver.Snapshot(), "Pro 专属功能") {
+		t.Fatal("expected Pro feature gate card on Sleep tab when trial expired")
+	}
+	if !clickID(t, driver, IDBtnOpenProFromGate) {
+		t.Fatal("failed to click IDBtnOpenProFromGate")
+	}
+	if !state.ShowProModal {
+		t.Fatal("expected ShowProModal=true after clicking Pro gate button")
 	}
 
-	// 5. Test unlock by subscribing: user clicks '开通按月订阅' (IDBtnProSubMonthly)
+	// 6. Test unlock by subscribing: user clicks '开通按月订阅' (IDBtnProSubMonthly) inside Pro modal
 	if !clickID(t, driver, IDBtnProSubMonthly) {
-		t.Fatal("failed to click IDBtnProSubMonthly on lockout screen")
+		t.Fatal("failed to click IDBtnProSubMonthly in Pro modal")
 	}
 	if !state.License.IsFeatureUnlocked(mockNow) {
 		t.Fatal("expected features to be unlocked immediately after subscribing")
 	}
+	clickID(t, driver, IDBtnCloseProModal)
 
-	// Advance driver to paint the unlocked frame
+	// Advance driver to paint the unlocked Sleep tab
 	_ = driver.Resize(900, 1200)
 
-	// Normal navigation tabs should now be restored
+	// Pro gate should disappear and full Sleep tab should be restored
 	snapUnlocked := driver.Snapshot()
-	if hasLabel(snapUnlocked, "7 天全功能免费试用已结束") {
-		t.Fatal("lockout screen should disappear after subscribing")
+	if hasLabel(snapUnlocked, "Pro 专属功能") {
+		t.Fatal("Pro feature gate should disappear after subscribing")
 	}
 	var clockTabFound bool
 	for _, hit := range snapUnlocked.Hits {

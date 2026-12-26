@@ -175,7 +175,7 @@ func AvailableCuratedFonts(installed []string) []CuratedFontOption {
 // CuratedFontLabel 根据当前界面语言返回精选字体选项的本地化显示名称。
 func CuratedFontLabel(opt CuratedFontOption, lang i18n.Language) string {
 	switch lang {
-	case i18n.LangZH:
+	case i18n.LangZH, i18n.LangZHTW:
 		return opt.LabelZH
 	case i18n.LangJA:
 		return opt.LabelJA

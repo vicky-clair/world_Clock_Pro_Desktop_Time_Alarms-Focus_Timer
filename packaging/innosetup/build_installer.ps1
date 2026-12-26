@@ -4,8 +4,8 @@ $ErrorActionPreference = "Stop"
 $RootDir = (Resolve-Path "$PSScriptRoot\..\..").Path
 $DistDir = Join-Path $RootDir "dist"
 $IssPath = Join-Path $PSScriptRoot "installer.iss"
-$SetupPath = Join-Path $DistDir "小瑞综合时钟桌面_Setup.exe"
-$ExePath = Join-Path $DistDir "小瑞综合时钟桌面.exe"
+$SetupPath = Join-Path $DistDir "小瑞实用综合桌面时钟_Setup.exe"
+$ExePath = Join-Path $DistDir "小瑞实用综合桌面时钟.exe"
 
 if (-not (Test-Path $ExePath)) {
     Write-Host "未找到主程序 EXE，正在执行编译..." -ForegroundColor Yellow

@@ -30,7 +30,7 @@ type Holiday struct {
 // LocalizedName 根据语言代码返回节日的本地化名称。
 func (h Holiday) LocalizedName(lang string) string {
 	switch lang {
-	case "zh":
+	case "zh", "zh-TW":
 		return h.NameZH
 	case "ja":
 		if h.NameJA != "" {

@@ -24,16 +24,16 @@ if (-not (Test-Path $OutDir)) {
     New-Item -ItemType Directory -Path $OutDir | Out-Null
 }
 
-# Stop running instances before rebuilding so output .exe files are not locked
-Get-Process -Name "小瑞综合时钟桌面", "XiaoruIntegratedClockDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Stop running instances (both legacy and new names) before rebuilding so output .exe files are not locked
+Get-Process -Name "小瑞实用综合桌面时钟", "小瑞综合时钟桌面", "XiaoruPracticalDesktopClock", "XiaoruIntegratedClockDesktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 200
 
-$ExePath = Join-Path $OutDir "小瑞综合时钟桌面.exe"
-$EnExePath = Join-Path $OutDir "XiaoruIntegratedClockDesktop.exe"
-$RootExePath = Join-Path $PSScriptRoot "小瑞综合时钟桌面.exe"
-$ZipPath = Join-Path $OutDir "小瑞综合时钟桌面-Windows-x64.zip"
+$ExePath = Join-Path $OutDir "小瑞实用综合桌面时钟.exe"
+$EnExePath = Join-Path $OutDir "XiaoruPracticalDesktopClock.exe"
+$RootExePath = Join-Path $PSScriptRoot "小瑞实用综合桌面时钟.exe"
+$ZipPath = Join-Path $OutDir "小瑞实用综合桌面时钟-Windows-x64.zip"
 
-Write-Host "[1/4] Building 小瑞综合时钟桌面.exe with native PE resources (.syso)..." -ForegroundColor Cyan
+Write-Host "[1/4] Building 小瑞实用综合桌面时钟.exe with native PE resources (.syso)..." -ForegroundColor Cyan
 go build -ldflags="-H=windowsgui" -o $ExePath .\cmd\worldclock
 
 Write-Host "[2/4] Applying Authenticode signature..." -ForegroundColor Cyan
