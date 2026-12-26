@@ -109,3 +109,22 @@ func TestLicenseClockRollbackOnPaidPlans(t *testing.T) {
 		t.Fatal("expected yearly plan locked when clock is rolled back >1h")
 	}
 }
+
+func TestLicenseLifetimeOneTimePurchase(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	if PriceLifetimeCNY != 68 {
+		t.Fatalf("expected PriceLifetimeCNY=68, got %d", PriceLifetimeCNY)
+	}
+	mgr := NewManager(Config{}, now)
+	mgr.ActivateLifetime(now)
+	if mgr.Plan() != PlanLifetime || !mgr.IsProActive() {
+		t.Fatalf("expected PlanLifetime active, got plan=%s", mgr.Plan())
+	}
+	if mgr.LastNotice() != "activated_lifetime" {
+		t.Fatalf("expected notice activated_lifetime, got %q", mgr.LastNotice())
+	}
+	// Lifetime purchase stays permanently unlocked years later
+	if !mgr.IsFeatureUnlocked(now.Add(10 * 365 * 24 * time.Hour)) {
+		t.Fatal("expected PlanLifetime to remain unlocked permanently")
+	}
+}

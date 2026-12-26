@@ -213,8 +213,9 @@ var (
 
 	// Pro 会员订阅与 7 天试用中心按钮 (Pro Subscription & Trial Center Controls)
 	IDBtnCloseProModal   = Tree.ID(featPro, "btn-close-pro-modal")   // 关闭 Pro 订阅面板按钮
-	IDBtnProSubMonthly   = Tree.ID(featPro, "btn-pro-sub-monthly")   // 开通按月订阅 (¥3/月) 按钮
-	IDBtnProSubYearly    = Tree.ID(featPro, "btn-pro-sub-yearly")    // 开通按年订阅 (¥28/年) 按钮
+	IDBtnProBuyLifetime  = Tree.ID(featPro, "btn-pro-buy-lifetime")  // 购买永久 Pro (¥68 一次性买断) 按钮
+	IDBtnProSubMonthly   = Tree.ID(featPro, "btn-pro-sub-monthly")   // 兼容旧版：按月订阅按钮
+	IDBtnProSubYearly    = Tree.ID(featPro, "btn-pro-sub-yearly")    // 兼容旧版：按年订阅按钮
 	IDBtnProRestore      = Tree.ID(featPro, "btn-pro-restore")       // 恢复购买 / 刷新授权按钮
 	IDBtnProManage       = Tree.ID(featPro, "btn-pro-manage")        // 管理或取消订阅 (Microsoft Store) 按钮
 	IDBtnProSimTrial     = Tree.ID(featPro, "btn-pro-sim-trial")     // 测试切换：重置为 7 天免费试用态

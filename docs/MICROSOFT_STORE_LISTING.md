@@ -10,9 +10,10 @@
 
 | 语言区域 | 商店展示名称 (Store Listing Name) | 桌面/开始菜单显示名称 (Display Name) |
 | :--- | :--- | :--- |
-| **中文 (简体, `zh-CN`)** | `小瑞综合时钟桌面` | `小瑞综合时钟桌面` |
-| **默认 / 英文 (`en-US`)** | `Xiaoru Integrated Clock Desktop` | `Xiaoru Integrated Clock Desktop` |
-| **日文 (`ja-JP`)** | `小瑞総合時計デスクトップ` | `小瑞総合時計デスクトップ` |
+| **中文 (简体, `zh-CN`)** | `小瑞实用综合桌面时钟` | `小瑞实用综合桌面时钟` |
+| **中文 (繁體, `zh-TW`)** | `小瑞實用綜合桌面時鐘` | `小瑞實用綜合桌面時鐘` |
+| **默认 / 英文 (`en-US`)** | `Xiaoru Practical Desktop Clock` | `Xiaoru Practical Desktop Clock` |
+| **日文 (`ja-JP`)** | `小瑞実用総合デスクトップ時計` | `小瑞実用総合デスクトップ時計` |
 
 ---
 
@@ -21,10 +22,9 @@
 * **主分类 (Category)**：`Productivity`（效率 / 生产力）
 * **子分类 (Subcategory)**：`Time management`（时间管理）或 `Tools`（工具）
 * **年龄分级 (Age Rating / IARC)**：`3+ / Everyone`（全年龄段，无社交聊天、无用户生成内容）
-* **订阅与试用方案 (Subscription Add-ons)**：
-  * **免费试用期**：7 天全功能免费试用（7-Day Free Trial）
-  * **按月订阅 (`9N0000PRO_MONTHLY_3CNY`)**：**3 元 / 月**（`¥3 / Month`）
-  * **按年订阅 (`9N0000PRO_YEARLY_28CNY`)**：**28 元 / 年**（`¥28 / Year`，折合每月约 2.33 元，立省 22%）
+* **付费与试用方案 (Freemium + One-Time Lifetime Pro)**：
+  * **免费试用期**：7 天全功能免费试用（到期后基础时钟、2 个世界城市、1 个闹钟、1 个倒计时与秒表永久免费保留）
+  * **永久 Pro 一次性买断 (`9N0000PRO_LIFETIME_68CNY`)**：**¥68 一次性付费**，永久解锁全部 Pro 高级功能，无按月/按年续费
 * **系统架构要求**：`x64`（Windows 10 版本 1809 及更高版本 / Windows 11）
 
 ---

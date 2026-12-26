@@ -65,6 +65,8 @@ func DrawTrialExpiredLockout(f *flex.Frame, state *AppState, theme ui.Theme) {
 			if noticeCode := state.License.LastNotice(); noticeCode != "" {
 				var noticeI18nKey string
 				switch noticeCode {
+				case "activated_lifetime":
+					noticeI18nKey = "pro.notice_lifetime"
 				case "activated_monthly":
 					noticeI18nKey = "pro.notice_monthly"
 				case "activated_yearly":
@@ -84,31 +86,15 @@ func DrawTrialExpiredLockout(f *flex.Frame, state *AppState, theme ui.Theme) {
 			}
 		})
 
-		// 2. 核心订阅方案对比卡片区（按月订阅 ¥3/月 vs 按年订阅 ¥28/年）
-		f.Row().FillWidth().Gap(14).Children(func() {
-			// 方案 A：按月订阅（¥3 / 月）
-			f.Column().Grow(1).Pad(18).Background(theme.Card).Radius(12).Border(1, theme.Border).Gap(10).Children(func() {
-				f.Text(state.T("pro.plan_monthly_title")).FontSize(16).Bold().Color(theme.Foreground)
-				f.Text(state.T("pro.plan_monthly_price")).FontSize(26).Bold().Color(theme.Primary)
-				f.Text(state.T("pro.plan_monthly_desc")).FontSize(12).Muted()
-				f.Spacer()
-				if f.Button(IDBtnProSubMonthly, state.T("pro.plan_monthly_btn")).Clicked() {
-					state.License.ActivateMonthly(state.Now)
-					state.Persist()
-				}
-			})
-
-			// 方案 B：按年订阅（¥28 / 年 · 立省 22%）
-			f.Column().Grow(1).Pad(18).Background(theme.Card).Radius(12).Border(1, theme.Primary).Gap(10).Children(func() {
-				f.Text(state.T("pro.plan_yearly_title")).FontSize(16).Bold().Color(theme.Primary)
-				f.Text(state.T("pro.plan_yearly_price")).FontSize(26).Bold().Color(theme.Accent)
-				f.Text(state.T("pro.plan_yearly_desc")).FontSize(12).Muted()
-				f.Spacer()
-				if f.Button(IDBtnProSubYearly, state.T("pro.plan_yearly_btn")).Clicked() {
-					state.License.ActivateYearly(state.Now)
-					state.Persist()
-				}
-			})
+		// 2. 一次性买断永久 Pro 卡片（¥68 一次性买断，无续费）
+		f.Column().FillWidth().Pad(18).Background(theme.Card).Radius(12).Border(1, theme.Primary).Gap(10).Children(func() {
+			f.Text(state.T("pro.plan_lifetime_title")).FontSize(16).Bold().Color(theme.Primary)
+			f.Text(state.T("pro.plan_lifetime_price")).FontSize(28).Bold().Color(theme.Accent)
+			f.Text(state.T("pro.plan_lifetime_desc")).FontSize(12).Muted()
+			if f.Button(IDBtnProBuyLifetime, state.T("pro.plan_lifetime_btn")).Clicked() {
+				state.License.ActivateLifetime(state.Now)
+				state.Persist()
+			}
 		})
 
 		// 3. Pro 会员核心权益说明（展示订阅后即可解锁的所有能力）
@@ -168,6 +154,8 @@ func DrawProCenter(f *flex.Frame, state *AppState, theme ui.Theme) {
 			// 当前状态高亮显示
 			var statusText string
 			switch plan {
+			case license.PlanLifetime:
+				statusText = state.T("pro.status_lifetime")
 			case license.PlanMonthly:
 				statusText = state.T("pro.status_monthly")
 			case license.PlanYearly:
@@ -186,6 +174,8 @@ func DrawProCenter(f *flex.Frame, state *AppState, theme ui.Theme) {
 			if noticeCode := state.License.LastNotice(); noticeCode != "" {
 				var noticeI18nKey string
 				switch noticeCode {
+				case "activated_lifetime":
+					noticeI18nKey = "pro.notice_lifetime"
 				case "activated_monthly":
 					noticeI18nKey = "pro.notice_monthly"
 				case "activated_yearly":
@@ -205,53 +195,24 @@ func DrawProCenter(f *flex.Frame, state *AppState, theme ui.Theme) {
 			}
 		})
 
-		// 卡片 2：订阅方案对比卡片（7天免费试用 + 按月 ¥3/月 vs 按年 ¥28/年）
-		f.Row().FillWidth().Gap(14).Children(func() {
-			// 方案 A：按月连续订阅（¥3 / 月）
-			monthlyBorder := theme.Border
-			if plan == license.PlanMonthly {
-				monthlyBorder = theme.Primary
+		// 卡片 2：一次性永久买断方案（7 天免费试用 + ¥68 一次性买断，无任何续费）
+		lifetimeBorder := theme.Border
+		if plan == license.PlanLifetime {
+			lifetimeBorder = theme.Primary
+		}
+		f.Column().FillWidth().Pad(18).Background(theme.Card).Radius(12).Border(1, lifetimeBorder).Gap(10).Children(func() {
+			f.Text(state.T("pro.plan_lifetime_title")).FontSize(16).Bold().Color(theme.Primary)
+			f.Text(state.T("pro.plan_lifetime_price")).FontSize(28).Bold().Color(theme.Accent)
+			f.Text(state.T("pro.plan_lifetime_desc")).FontSize(12).Muted()
+
+			btnLife := f.Button(IDBtnProBuyLifetime, state.T("pro.plan_lifetime_btn"))
+			if plan == license.PlanLifetime {
+				btnLife.Label(state.T("pro.plan_lifetime_active")).Outline()
 			}
-			f.Column().Grow(1).Pad(18).Background(theme.Card).Radius(12).Border(1, monthlyBorder).Gap(10).Children(func() {
-				f.Text(state.T("pro.plan_monthly_title")).FontSize(16).Bold().Color(theme.Foreground)
-				f.Text(state.T("pro.plan_monthly_price")).FontSize(26).Bold().Color(theme.Primary)
-				f.Text(state.T("pro.plan_monthly_desc")).FontSize(12).Muted()
-
-				f.Spacer()
-
-				btnMonthlyLbl := state.T("pro.plan_monthly_btn")
-				btnMonthly := f.Button(IDBtnProSubMonthly, btnMonthlyLbl)
-				if plan == license.PlanMonthly {
-					btnMonthly.Label(state.T("pro.plan_monthly_active")).Outline()
-				}
-				if btnMonthly.Clicked() {
-					state.License.ActivateMonthly(state.Now)
-					state.Persist()
-				}
-			})
-
-			// 方案 B：按年连续订阅（¥28 / 年 · 立省 22%）
-			yearlyBorder := theme.Border
-			if plan == license.PlanYearly {
-				yearlyBorder = theme.Primary
+			if btnLife.Clicked() {
+				state.License.ActivateLifetime(state.Now)
+				state.Persist()
 			}
-			f.Column().Grow(1).Pad(18).Background(theme.Card).Radius(12).Border(1, yearlyBorder).Gap(10).Children(func() {
-				f.Text(state.T("pro.plan_yearly_title")).FontSize(16).Bold().Color(theme.Primary)
-				f.Text(state.T("pro.plan_yearly_price")).FontSize(26).Bold().Color(theme.Accent)
-				f.Text(state.T("pro.plan_yearly_desc")).FontSize(12).Muted()
-
-				f.Spacer()
-
-				btnYearlyLbl := state.T("pro.plan_yearly_btn")
-				btnYearly := f.Button(IDBtnProSubYearly, btnYearlyLbl)
-				if plan == license.PlanYearly {
-					btnYearly.Label(state.T("pro.plan_yearly_active")).Outline()
-				}
-				if btnYearly.Clicked() {
-					state.License.ActivateYearly(state.Now)
-					state.Persist()
-				}
-			})
 		})
 
 		// 卡片 3：完整免付费测试控制台 & Microsoft Store 商店规范入口（恢复购买 / 管理订阅）

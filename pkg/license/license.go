@@ -12,27 +12,28 @@ type PlanType string
 
 const (
 	PlanTrial    PlanType = "trial"     // 7 天全功能免费试用期
-	PlanMonthly  PlanType = "monthly"   // 按月订阅会员（¥3 / 月，含 7 天免费试用）
-	PlanYearly   PlanType = "yearly"    // 按年订阅会员（¥28 / 年，含 7 天免费试用）
-	PlanFullTest PlanType = "full_test" // 完整测试版模式（免付费永久解锁全部功能）
+	PlanLifetime PlanType = "lifetime"  // 一次性买断永久 Pro 会员（¥68 永久解锁，无续费）
+	PlanMonthly  PlanType = "monthly"   // 兼容旧版配置：按月订阅
+	PlanYearly   PlanType = "yearly"    // 兼容旧版配置：按年订阅
+	PlanFullTest PlanType = "full_test" // 完整测试版模式（本地开发调试免付费解锁）
 )
 
 const (
 	// TrialDurationDays 定义新用户免费试用天数（7 天）。
 	TrialDurationDays = 7
-	// PriceMonthlyCNY 定义月度订阅人民币价格（3 元/月）。
+	// PriceLifetimeCNY 定义一次性买断永久 Pro 人民币价格（68 元一次性付费，永久有效）。
+	PriceLifetimeCNY = 68
+	// PriceMonthlyCNY / PriceYearlyCNY 保留为旧版兼容常量。
 	PriceMonthlyCNY = 3
-	// PriceYearlyCNY 定义年度订阅人民币价格（28 元/年）。
-	PriceYearlyCNY = 28
+	PriceYearlyCNY  = 28
 
-	// StoreIDMonthly 是 Microsoft Partner Center 中“月度订阅 Add-on (¥3/月)”的商品 Store ID。
-	// 正式提交微软商店审核时，可在合作伙伴中心创建 Add-on 后替换为实际分配的 12 位 Store ID。
-	StoreIDMonthly = "9N0000PRO_MONTHLY_3CNY"
+	// StoreIDLifetime 是 Microsoft Partner Center 中“永久 Pro 买断 Durable Add-on (¥68)”的商品 Store ID。
+	// 正式提交微软商店审核时，替换为 Partner Center 分配的实际 12 位 Store ID。
+	StoreIDLifetime = "9N0000PRO_LIFETIME_68CNY"
+	StoreIDMonthly  = "9N0000PRO_MONTHLY_3CNY"
+	StoreIDYearly   = "9N0000PRO_YEARLY_28CNY"
 
-	// StoreIDYearly 是 Microsoft Partner Center 中“年度订阅 Add-on (¥28/年)”的商品 Store ID。
-	StoreIDYearly = "9N0000PRO_YEARLY_28CNY"
-
-	// MicrosoftServicesURL 是微软官方账户订阅管理与取消订阅页面地址（符合 Microsoft Store 政策 10.8 要求）。
+	// MicrosoftServicesURL 是微软官方账户购买记录与订单管理页面地址（符合 Microsoft Store 政策 10.8 要求）。
 	MicrosoftServicesURL = "https://account.microsoft.com/services"
 )
 
@@ -98,11 +99,11 @@ func (m *Manager) ClearNotice() {
 	m.lastNotice = ""
 }
 
-// IsProActive 判断用户当前是否处于已开通的 Pro 会员状态（含月度订阅、年度订阅或完整测试版）。
+// IsProActive 判断用户当前是否处于已开通的 Pro 会员状态（含 ¥68 一次性永久买断、旧版订阅或完整测试版）。
 func (m *Manager) IsProActive() bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.cfg.Plan == PlanMonthly || m.cfg.Plan == PlanYearly || m.cfg.Plan == PlanFullTest
+	return m.cfg.Plan == PlanLifetime || m.cfg.Plan == PlanMonthly || m.cfg.Plan == PlanYearly || m.cfg.Plan == PlanFullTest
 }
 
 // IsFeatureUnlocked 判断当前是否允许使用全部高级功能。
@@ -130,7 +131,7 @@ func (m *Manager) IsFeatureUnlocked(now time.Time) bool {
 	}
 
 	switch m.cfg.Plan {
-	case PlanFullTest:
+	case PlanLifetime, PlanFullTest:
 		return true
 	case PlanMonthly, PlanYearly:
 		if m.cfg.SubscriptionEndUnix == 0 {
@@ -179,7 +180,20 @@ func (m *Manager) trialDaysRemainingLocked(now time.Time) int {
 	return days
 }
 
-// ActivateMonthly 激活“按月订阅 (¥3/月)”方案（在测试版中免付费直接激活 31 天周期）。
+// ActivateLifetime 激活“¥68 一次性买断永久 Pro”方案（永久解锁全部功能，无到期时间）。
+func (m *Manager) ActivateLifetime(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	m.cfg.Plan = PlanLifetime
+	m.cfg.SubscriptionEndUnix = 0
+	m.cfg.LastSeenUnix = now.Unix()
+	m.lastNotice = "activated_lifetime"
+}
+
+// ActivateMonthly 激活“按月订阅 (¥3/月)”方案（兼容旧版）。
 func (m *Manager) ActivateMonthly(now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

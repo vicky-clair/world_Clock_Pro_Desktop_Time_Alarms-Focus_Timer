@@ -4,10 +4,25 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
+func testTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		for range 15 {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func TestStoragePersistence(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	path := filepath.Join(tmpDir, "test_settings.json")
 
 	store := NewStore(path)
@@ -47,7 +62,7 @@ func TestStoragePersistence(t *testing.T) {
 }
 
 func TestStorageDeepCopyAndBackupRecovery(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	path := filepath.Join(tmpDir, "settings.json")
 
 	store := NewStore(path)
@@ -86,7 +101,7 @@ func TestStorageDeepCopyAndBackupRecovery(t *testing.T) {
 }
 
 func TestStorageZeroDiskWriteWhenUnchanged(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	path := filepath.Join(tmpDir, "settings.json")
 
 	store := NewStore(path)
@@ -113,7 +128,7 @@ func TestStorageZeroDiskWriteWhenUnchanged(t *testing.T) {
 }
 
 func TestStorageBackupNotOverwrittenOnRecovery(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	path := filepath.Join(tmpDir, "settings.json")
 	bakPath := path + ".bak"
 
@@ -159,7 +174,7 @@ func TestStorageBackupNotOverwrittenOnRecovery(t *testing.T) {
 }
 
 func TestStorageFailedSaveDoesNotAdvanceLastSaved(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	// Make target path an existing directory so os.Rename fails on write
 	badPath := filepath.Join(tmpDir, "settings.json")
 	if err := os.MkdirAll(badPath, 0755); err != nil {
@@ -190,7 +205,7 @@ func TestStorageFailedSaveDoesNotAdvanceLastSaved(t *testing.T) {
 }
 
 func TestStorageLegacyClockStyleJSONLoadsCleanly(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testTempDir(t)
 	path := filepath.Join(tmpDir, "settings.json")
 	legacyJSON := []byte(`{"timeFormat24H": false, "clockStyle": "analog", "theme": "dark"}`)
 	if err := os.WriteFile(path, legacyJSON, 0644); err != nil {

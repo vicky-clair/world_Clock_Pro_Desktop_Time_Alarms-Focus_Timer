@@ -54,17 +54,13 @@ func setupTestApp(t *testing.T) (*AppState, *app.Driver) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	// Windows 实时文件反病毒在原子重命名后可能短暂占用句柄导致 t.TempDir() 清理报 directory is not empty；
-	// 在 t.TempDir() 自身清理前先带短暂重试清空目录内文件，消除平台偶发误报。
+	// 在 t.TempDir() 自身清理前先带短暂重试移除目录（等待 delete-pending 句柄释放），彻底消除平台偶发误报。
 	t.Cleanup(func() {
-		for range 10 {
-			entries, err := os.ReadDir(tmpDir)
-			if err != nil || len(entries) == 0 {
+		for range 15 {
+			if err := os.RemoveAll(tmpDir); err == nil {
 				return
 			}
-			for _, e := range entries {
-				_ = os.RemoveAll(filepath.Join(tmpDir, e.Name()))
-			}
-			time.Sleep(15 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 	})
 	store := storage.NewStore(filepath.Join(tmpDir, "settings.json"))
@@ -1915,33 +1911,22 @@ func TestProSubscriptionAndTrialCenter(t *testing.T) {
 		t.Fatal("expected ShowProModal to be true after clicking TabProID")
 	}
 	snapPro := driver.Snapshot()
-	if !hasLabel(snapPro, "¥3 / 月") || !hasLabel(snapPro, "¥28 / 年") {
-		t.Fatal("expected both ¥3/月 and ¥28/年 subscription plans on Pro modal")
+	if !hasLabel(snapPro, "¥68 / 永久") {
+		t.Fatal("expected ¥68 / 永久 one-time lifetime plan on Pro modal")
 	}
 
-	// 3. Click Monthly subscription (¥3/月) -> activates immediately for free testing and persists
-	if !clickID(t, driver, IDBtnProSubMonthly) {
-		t.Fatal("failed to click IDBtnProSubMonthly")
+	// 3. Click Lifetime Pro (¥68 一次性买断) -> activates immediately and persists
+	if !clickID(t, driver, IDBtnProBuyLifetime) {
+		t.Fatal("failed to click IDBtnProBuyLifetime")
 	}
-	if state.License.Plan() != license.PlanMonthly || !state.License.IsProActive() {
-		t.Fatalf("expected PlanMonthly active, got %s", state.License.Plan())
+	if state.License.Plan() != license.PlanLifetime || !state.License.IsProActive() {
+		t.Fatalf("expected PlanLifetime active, got %s", state.License.Plan())
 	}
-	if state.Store.Get().License.Plan != license.PlanMonthly {
-		t.Fatalf("expected persisted plan %s, got %s", license.PlanMonthly, state.Store.Get().License.Plan)
+	if state.Store.Get().License.Plan != license.PlanLifetime {
+		t.Fatalf("expected persisted plan %s, got %s", license.PlanLifetime, state.Store.Get().License.Plan)
 	}
 	if !hasLabel(driver.Snapshot(), "👑 Pro 会员") {
 		t.Fatal("expected top navigation button to update to '👑 Pro 会员'")
-	}
-
-	// 4. Click Yearly subscription (¥28/年) -> activates immediately for free testing and persists
-	if !clickID(t, driver, IDBtnProSubYearly) {
-		t.Fatal("failed to click IDBtnProSubYearly")
-	}
-	if state.License.Plan() != license.PlanYearly {
-		t.Fatalf("expected PlanYearly active, got %s", state.License.Plan())
-	}
-	if state.Store.Get().License.Plan != license.PlanYearly {
-		t.Fatalf("expected persisted plan %s, got %s", license.PlanYearly, state.Store.Get().License.Plan)
 	}
 
 	// 5. Test Full Test Mode & 7-Day Trial Simulation buttons + Restore Purchases
@@ -1981,8 +1966,8 @@ func TestProSubscriptionAndTrialCenter(t *testing.T) {
 		t.Fatalf("expected SettingsTab 'pro', got '%s'", state.SettingsTab)
 	}
 	snapSettingsPro := driver.Snapshot()
-	if !hasLabel(snapSettingsPro, "¥3 / 月") || !hasLabel(snapSettingsPro, "¥28 / 年") {
-		t.Fatal("expected subscription plans to render inside Settings -> Pro sub-tab")
+	if !hasLabel(snapSettingsPro, "¥68 / 永久") {
+		t.Fatal("expected ¥68 lifetime plan to render inside Settings -> Pro sub-tab")
 	}
 }
 
@@ -2057,9 +2042,9 @@ func TestTrialExpiredLockoutEnforced(t *testing.T) {
 		t.Fatal("expected ShowProModal=true after clicking Pro gate button")
 	}
 
-	// 6. Test unlock by subscribing: user clicks '开通按月订阅' (IDBtnProSubMonthly) inside Pro modal
-	if !clickID(t, driver, IDBtnProSubMonthly) {
-		t.Fatal("failed to click IDBtnProSubMonthly in Pro modal")
+	// 6. Test unlock by purchasing lifetime Pro (¥68): user clicks IDBtnProBuyLifetime inside Pro modal
+	if !clickID(t, driver, IDBtnProBuyLifetime) {
+		t.Fatal("failed to click IDBtnProBuyLifetime in Pro modal")
 	}
 	if !state.License.IsFeatureUnlocked(mockNow) {
 		t.Fatal("expected features to be unlocked immediately after subscribing")
