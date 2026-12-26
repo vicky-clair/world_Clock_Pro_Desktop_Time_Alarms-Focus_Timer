@@ -62,20 +62,6 @@ func TestNextBoundaryDelay(t *testing.T) {
 	}
 }
 
-func TestComputeAnalogGeometry(t *testing.T) {
-	tm := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-	geom := ComputeAnalogGeometry(100, 100, 80, tm)
-
-	if geom.CenterX != 100 || geom.CenterY != 100 {
-		t.Errorf("unexpected center: (%f, %f)", geom.CenterX, geom.CenterY)
-	}
-
-	// At 12:00:00, hands point straight up (Y < cy, X ≈ cx)
-	if geom.HourHand.Y >= 100 || geom.MinuteHand.Y >= 100 || geom.SecondHand.Y >= 100 {
-		t.Errorf("hands should point up at 12:00:00: hr=%v, min=%v, sec=%v", geom.HourHand, geom.MinuteHand, geom.SecondHand)
-	}
-}
-
 func TestDetectSystemLocation(t *testing.T) {
 	now := time.Now()
 	loc := DetectSystemLocation(now)

@@ -18,7 +18,6 @@ func TestStoragePersistence(t *testing.T) {
 
 	err := store.Update(func(cfg *Settings) {
 		cfg.TimeFormat24H = false
-		cfg.ClockStyle = "analog"
 		cfg.Theme = ThemeDark
 	})
 	if err != nil {
@@ -35,9 +34,6 @@ func TestStoragePersistence(t *testing.T) {
 	s2 := store2.Get()
 	if s2.TimeFormat24H != false {
 		t.Errorf("expected TimeFormat24H to be false after reload")
-	}
-	if s2.ClockStyle != "analog" {
-		t.Errorf("expected ClockStyle to be analog after reload")
 	}
 	if s2.Theme != ThemeDark {
 		t.Errorf("expected Theme to be dark after reload")
@@ -113,5 +109,103 @@ func TestStorageZeroDiskWriteWhenUnchanged(t *testing.T) {
 	}
 	if string(afterBytes) != string(sentinel) {
 		t.Fatalf("expected unchanged Save() to perform zero disk writes, but file was overwritten")
+	}
+}
+
+func TestStorageBackupNotOverwrittenOnRecovery(t *testing.T) {
+	tmpDir := t.TempDir()
+	path := filepath.Join(tmpDir, "settings.json")
+	bakPath := path + ".bak"
+
+	store := NewStore(path)
+	if err := store.Update(func(cfg *Settings) {
+		cfg.CloseBehavior = CloseBehaviorExit
+	}); err != nil {
+		t.Fatalf("first update failed: %v", err)
+	}
+	if err := store.Update(func(cfg *Settings) {
+		cfg.Theme = ThemeNord
+	}); err != nil {
+		t.Fatalf("second update failed: %v", err)
+	}
+
+	// Corrupt primary settings.json
+	corruptPayload := []byte("{corrupted-primary-json")
+	if err := os.WriteFile(path, corruptPayload, 0644); err != nil {
+		t.Fatalf("failed to corrupt primary file: %v", err)
+	}
+
+	recovered := NewStore(path)
+	if recovered.Get().CloseBehavior != CloseBehaviorExit {
+		t.Fatalf("expected recovery from .bak, got CloseBehavior=%q", recovered.Get().CloseBehavior)
+	}
+
+	// .bak must NOT be overwritten with corrupt primary payload
+	bakBytes, err := os.ReadFile(bakPath)
+	if err != nil {
+		t.Fatalf("failed to read .bak after recovery: %v", err)
+	}
+	if string(bakBytes) == string(corruptPayload) {
+		t.Fatal("expected valid .bak to remain intact, not overwritten by corrupt primary")
+	}
+	// Primary settings.json should have been atomically repaired from .bak
+	repairedBytes, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read repaired primary file: %v", err)
+	}
+	if string(repairedBytes) == string(corruptPayload) {
+		t.Fatal("expected primary settings.json to be repaired from .bak")
+	}
+}
+
+func TestStorageFailedSaveDoesNotAdvanceLastSaved(t *testing.T) {
+	tmpDir := t.TempDir()
+	// Make target path an existing directory so os.Rename fails on write
+	badPath := filepath.Join(tmpDir, "settings.json")
+	if err := os.MkdirAll(badPath, 0755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+
+	store := NewStore(badPath)
+	err := store.Update(func(cfg *Settings) {
+		cfg.Theme = ThemeDark
+	})
+	if err == nil {
+		t.Fatal("expected Update to fail when target path is a directory")
+	}
+	if len(store.lastSaved) != 0 {
+		t.Fatalf("expected lastSaved to remain empty after failed write, got %d bytes", len(store.lastSaved))
+	}
+
+	// Remove directory blocker and retry Save(): must now succeed and write to disk
+	if err := os.Remove(badPath); err != nil {
+		t.Fatalf("remove blocker dir failed: %v", err)
+	}
+	if err := store.Save(); err != nil {
+		t.Fatalf("expected Save() to succeed after blocker removed, got: %v", err)
+	}
+	if _, err := os.Stat(badPath); err != nil {
+		t.Fatalf("expected settings file to exist after retry Save(): %v", err)
+	}
+}
+
+func TestStorageLegacyClockStyleJSONLoadsCleanly(t *testing.T) {
+	tmpDir := t.TempDir()
+	path := filepath.Join(tmpDir, "settings.json")
+	legacyJSON := []byte(`{"timeFormat24H": false, "clockStyle": "analog", "theme": "dark"}`)
+	if err := os.WriteFile(path, legacyJSON, 0644); err != nil {
+		t.Fatalf("write legacy json failed: %v", err)
+	}
+
+	store := NewStore(path)
+	s := store.Get()
+	if s.TimeFormat24H != false {
+		t.Fatal("expected TimeFormat24H=false from legacy json")
+	}
+	if s.Theme != ThemeDark {
+		t.Fatalf("expected ThemeDark from legacy json, got %q", s.Theme)
+	}
+	if len(s.WorldCities) == 0 {
+		t.Fatal("expected default WorldCities when omitted in legacy json")
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 )
 
@@ -27,16 +26,37 @@ type Article struct {
 	PublishedAt time.Time `json:"publishedAt"` // 记录或同步时间戳
 }
 
+// blockHTTPSDowngrade 禁止重定向从 HTTPS 降级为明文 HTTP，并限制最大重定向次数。
+func blockHTTPSDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return fmt.Errorf("stopped after 5 redirects")
+	}
+	if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("blocked insecure redirect from https to %s", req.URL.Scheme)
+	}
+	return nil
+}
+
 // FeedStore 并发安全地管理“历史上的今天”事件集合，支持在线 API 异步拉取、分类检索与去重插入。
 type FeedStore struct {
 	mu          sync.RWMutex
 	articles    []Article
-	apiStatus   string // 当前数据源状态标识 ("online", "fetching", "curated")
-	apiSource   string // 最近成功同步的 API 名称
-	fetchedKey  string // 已完成拉取的 "MM-DD-lang" 缓存键，避免同一天重复请求
-	isFetching  bool   // 是否正在后台执行网络请求
-	baiduURLFmt string // 可在测试中覆写的百度百科 API URL 模板
-	wikiURLFmt  string // 可在测试中覆写的 Wikipedia API URL 模板
+	apiStatus   string       // 当前数据源状态标识 ("online", "fetching", "curated")
+	apiSource   string       // 最近成功同步的 API 名称
+	fetchedKey  string       // 已完成拉取的 "MM-DD-lang" 缓存键，避免同一天重复请求
+	isFetching  bool         // 是否正在后台执行网络请求
+	baiduURLFmt string       // 可在测试中覆写的百度百科 API URL 模板
+	wikiURLFmt  string       // 可在测试中覆写的 Wikipedia API URL 模板
+	httpClient  *http.Client // 专用 HTTP 客户端（带超时与 HTTPS 防降级 CheckRedirect）
+	providerTTL time.Duration
+	offlineMode bool // 测试环境可开启离线模式，跳过非强制后台拉取
+}
+
+// SetOfflineMode 控制是否禁用非强制的后台在线 API 拉取（供单元测试隔离真实网络使用）。
+func (s *FeedStore) SetOfflineMode(offline bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.offlineMode = offline
 }
 
 // NewFeedStore 创建并初始化带有离线精选历史事件的 FeedStore 实例。
@@ -46,6 +66,11 @@ func NewFeedStore() *FeedStore {
 		apiSource:   "Offline Curated Archive",
 		baiduURLFmt: "https://baike.baidu.com/cms/home/eventsOnHistory/%02d.json",
 		wikiURLFmt:  "https://%s.wikipedia.org/api/rest_v1/feed/onthisday/events/%02d/%02d",
+		httpClient: &http.Client{
+			Timeout:       5 * time.Second,
+			CheckRedirect: blockHTTPSDowngrade,
+		},
+		providerTTL: 3500 * time.Millisecond,
 	}
 	store.populateCurated()
 	return store
@@ -118,9 +143,6 @@ func (s *FeedStore) Status() (status string, source string) {
 // EnsureFetchedAsync 检查当日指定语言的“历史上的今天”API 数据是否已拉取；若未拉取则在后台发起一次非阻塞 HTTP 请求。
 // 遵循 Viva 零轮询准则：仅在请求完成时调用一次 onComplete 唤醒 UI 重绘。
 func (s *FeedStore) EnsureFetchedAsync(now time.Time, lang string, force bool, onComplete func()) {
-	if testing.Testing() && !force {
-		return
-	}
 	month := int(now.Month())
 	day := now.Day()
 	if lang == "" {
@@ -129,7 +151,7 @@ func (s *FeedStore) EnsureFetchedAsync(now time.Time, lang string, force bool, o
 	key := fmt.Sprintf("%02d-%02d-%s", month, day, lang)
 
 	s.mu.Lock()
-	if s.isFetching || (!force && s.fetchedKey == key) {
+	if (s.offlineMode && !force) || s.isFetching || (!force && s.fetchedKey == key) {
 		s.mu.Unlock()
 		return
 	}
@@ -138,7 +160,7 @@ func (s *FeedStore) EnsureFetchedAsync(now time.Time, lang string, force bool, o
 	s.mu.Unlock()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 
 		items, src, err := s.FetchHistoryToday(ctx, month, day, lang)
@@ -172,13 +194,32 @@ func (s *FeedStore) FetchHistoryToday(ctx context.Context, month, day int, lang 
 	s.mu.RLock()
 	baiduFmt := s.baiduURLFmt
 	wikiFmt := s.wikiURLFmt
+	client := s.httpClient
+	subTTL := s.providerTTL
 	s.mu.RUnlock()
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: blockHTTPSDowngrade}
+	}
+	if subTTL <= 0 {
+		subTTL = 3500 * time.Millisecond
+	}
+
+	callBaidu := func() ([]Article, error) {
+		subCtx, cancel := context.WithTimeout(ctx, subTTL)
+		defer cancel()
+		return fetchBaiduHistory(subCtx, client, baiduFmt, month, day)
+	}
+	callWiki := func(wikiLang string) ([]Article, error) {
+		subCtx, cancel := context.WithTimeout(ctx, subTTL)
+		defer cancel()
+		return fetchWikipediaHistory(subCtx, client, wikiFmt, wikiLang, month, day)
+	}
 
 	if lang == "zh" {
-		if items, err := fetchBaiduHistory(ctx, baiduFmt, month, day); err == nil && len(items) > 0 {
+		if items, err := callBaidu(); err == nil && len(items) > 0 {
 			return items, "百度百科 API (baike.baidu.com)", nil
 		}
-		if items, err := fetchWikipediaHistory(ctx, wikiFmt, "zh", month, day); err == nil && len(items) > 0 {
+		if items, err := callWiki("zh"); err == nil && len(items) > 0 {
 			return items, "Wikipedia OnThisDay API (zh)", nil
 		}
 	} else {
@@ -186,10 +227,10 @@ func (s *FeedStore) FetchHistoryToday(ctx context.Context, month, day int, lang 
 		if lang == "ja" {
 			wikiLang = "ja"
 		}
-		if items, err := fetchWikipediaHistory(ctx, wikiFmt, wikiLang, month, day); err == nil && len(items) > 0 {
+		if items, err := callWiki(wikiLang); err == nil && len(items) > 0 {
 			return items, fmt.Sprintf("Wikipedia OnThisDay API (%s)", wikiLang), nil
 		}
-		if items, err := fetchBaiduHistory(ctx, baiduFmt, month, day); err == nil && len(items) > 0 {
+		if items, err := callBaidu(); err == nil && len(items) > 0 {
 			return items, "Baidu Baike History API", nil
 		}
 	}
@@ -204,7 +245,7 @@ type baiduRawEvent struct {
 	Link  string `json:"link"`
 }
 
-func fetchBaiduHistory(ctx context.Context, urlFmt string, month, day int) ([]Article, error) {
+func fetchBaiduHistory(ctx context.Context, client *http.Client, urlFmt string, month, day int) ([]Article, error) {
 	url := fmt.Sprintf(urlFmt, month)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -212,7 +253,7 @@ func fetchBaiduHistory(ctx context.Context, urlFmt string, month, day int) ([]Ar
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) XiaoruIntegratedClockDesktop/1.0")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -277,14 +318,14 @@ type wikiResponse struct {
 		Text  string `json:"text"`
 		Year  int    `json:"year"`
 		Pages []struct {
-			Title       string `json:" normalizedtitle"`
+			Title       string `json:"normalizedtitle"`
 			Extract     string `json:"extract"`
 			Description string `json:"description"`
 		} `json:"pages"`
 	} `json:"events"`
 }
 
-func fetchWikipediaHistory(ctx context.Context, urlFmt string, wikiLang string, month, day int) ([]Article, error) {
+func fetchWikipediaHistory(ctx context.Context, client *http.Client, urlFmt string, wikiLang string, month, day int) ([]Article, error) {
 	url := fmt.Sprintf(urlFmt, wikiLang, month, day)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -293,7 +334,7 @@ func fetchWikipediaHistory(ctx context.Context, urlFmt string, wikiLang string, 
 	req.Header.Set("User-Agent", "XiaoruIntegratedClockDesktop/1.0 (Desktop Time & History Suite)")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

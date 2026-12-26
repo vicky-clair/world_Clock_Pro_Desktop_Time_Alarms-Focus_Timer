@@ -94,6 +94,7 @@ func main() {
 							state.UpdateSettings(func(s *storage.Settings) {
 								s.HideHeader = !s.HideHeader
 							})
+							state.Invalidate()
 						},
 					},
 					{
@@ -102,6 +103,7 @@ func main() {
 							state.UpdateSettings(func(s *storage.Settings) {
 								s.HideFooter = !s.HideFooter
 							})
+							state.Invalidate()
 						},
 					},
 					{
@@ -112,6 +114,7 @@ func main() {
 								s.HideHeader = newVal
 								s.HideFooter = newVal
 							})
+							state.Invalidate()
 						},
 					},
 					{

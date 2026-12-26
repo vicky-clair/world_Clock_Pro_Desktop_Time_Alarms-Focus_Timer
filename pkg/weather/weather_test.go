@@ -1,7 +1,12 @@
 package weather
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestFormatTemperature(t *testing.T) {
@@ -56,5 +61,66 @@ func TestWeatherService(t *testing.T) {
 	snapBeijing := svc.EnsureFresh("beijing", nil)
 	if snapBeijing.CityID != "beijing" {
 		t.Fatalf("expected beijing snapshot, got %+v", snapBeijing)
+	}
+}
+
+func TestWeatherFailureBackoff(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	svc := NewService()
+	svc.baseURL = srv.URL
+
+	svc.EnsureFreshCoords("backoff-city", 39.9042, 116.4074, nil)
+
+	// Wait until background fetch finishes and records backoff
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.mu.RLock()
+		inFlight := svc.inFlight["backoff-city"]
+		retryAt := svc.nextRetryAt["backoff-city"]
+		svc.mu.RUnlock()
+		if !inFlight && !retryAt.IsZero() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected 1 failed attempt, got %d", got)
+	}
+
+	// Immediate follow-up calls must be suppressed by backoff
+	svc.EnsureFreshCoords("backoff-city", 39.9042, 116.4074, nil)
+	svc.TriggerFetchCoordsAsync("backoff-city", 39.9042, 116.4074, nil)
+	time.Sleep(25 * time.Millisecond)
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected backoff to suppress retries, got %d calls", got)
+	}
+}
+
+func TestWeatherHTTPSDowngradeBlocked(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.com/downgraded", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	svc := NewService()
+	client := srv.Client()
+	client.CheckRedirect = blockHTTPSDowngrade
+	svc.httpClient = client
+	svc.baseURL = srv.URL
+
+	_, err := svc.fetchOpenMeteo("beijing", 39.9042, 116.4074)
+	if err == nil {
+		t.Fatal("expected HTTPS->HTTP redirect to be blocked")
+	}
+	if !strings.Contains(err.Error(), "blocked insecure redirect") {
+		t.Fatalf("expected blocked insecure redirect error, got: %v", err)
 	}
 }

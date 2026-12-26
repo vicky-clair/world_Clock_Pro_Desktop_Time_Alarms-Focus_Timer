@@ -101,7 +101,7 @@ func resolveAppHWND() uintptr {
 	}
 
 	if procFindWindowW.Find() == nil {
-		if titlePtr, err := syscall.UTF16PtrFromString("小瑞综合时钟桌面 | Xiaoru Integrated Clock Desktop"); err == nil {
+		if titlePtr, err := syscall.UTF16PtrFromString(AppWindowTitle); err == nil {
 			if hwnd, _, _ := procFindWindowW.Call(0, uintptr(unsafe.Pointer(titlePtr))); hwnd != 0 && hwndBelongsToSelf(hwnd) {
 				winRectMu.Lock()
 				cachedAppHWND = hwnd

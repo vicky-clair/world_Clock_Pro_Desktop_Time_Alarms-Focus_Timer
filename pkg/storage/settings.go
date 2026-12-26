@@ -44,7 +44,6 @@ type Settings struct {
 	ShowSeconds     bool             `json:"showSeconds"`     // 是否显示秒数
 	ShowFullDate    bool             `json:"showFullDate"`    // 是否显示完整日期格式
 	ShowHolidays    bool             `json:"showHolidays"`    // 是否在主时钟、悬浮时钟与世界时钟中显示今日公历、农历节气与网络节日
-	ClockStyle      string           `json:"clockStyle"`      // 时钟样式："digital"（数字）或 "analog"（模拟表盘）
 	Theme           ThemeType        `json:"theme"`           // 当前视觉主题
 	WorldCities     []world.UserCity `json:"worldCities"`     // 用户已添加的世界时钟城市列表
 	Alarms          []alarm.Alarm    `json:"alarms"`          // 用户已配置的闹钟列表
@@ -76,7 +75,6 @@ func DefaultSettings() Settings {
 		ShowSeconds:     true,
 		ShowFullDate:    true,
 		ShowHolidays:    true,
-		ClockStyle:      "digital",
 		Theme:           ThemeOlive,
 		WorldCities:     world.DefaultCities(),
 		Timers:          timer.DefaultTimers(),
@@ -200,9 +198,6 @@ func unmarshalSettingsWithDefaults(data []byte) (Settings, error) {
 	if loaded.PopoutPosition != PopoutPosTop && loaded.PopoutPosition != PopoutPosBottom {
 		loaded.PopoutPosition = PopoutPosCenter
 	}
-	if loaded.ClockStyle == "" {
-		loaded.ClockStyle = "digital"
-	}
 	if loaded.ClockFontSize <= 0 {
 		loaded.ClockFontSize = 64
 	}
@@ -215,7 +210,43 @@ func unmarshalSettingsWithDefaults(data []byte) (Settings, error) {
 	return loaded, nil
 }
 
+// writeFileAtomic 通过同目录临时文件 + Sync() + Close() + os.Rename 实现原子文件替换，
+// 防止断电、崩溃或杀毒软件短暂锁文件导致目标配置文件被原地截断为空或损坏。
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 // Load 从磁盘加载配置文件；若主文件缺失或因异常断电损坏，自动尝试从 .bak 备份文件自愈恢复。
+// 恢复期间严格保护有效的 .bak 文件，绝不用损坏的主文件覆盖 .bak。
 // Load loads settings from file if it exists (with automatic backup recovery).
 func (s *Store) Load() error {
 	s.mu.Lock()
@@ -223,12 +254,15 @@ func (s *Store) Load() error {
 
 	data, err := os.ReadFile(s.filePath)
 	if err != nil {
-		// 主文件读取失败时尝试从 .bak 备份文件恢复
+		// 主文件读取失败时尝试从 .bak 备份文件恢复（不覆盖 .bak）
 		if bakData, bakErr := os.ReadFile(s.filePath + ".bak"); bakErr == nil && len(bakData) > 0 {
 			if loaded, uErr := unmarshalSettingsWithDefaults(bakData); uErr == nil {
 				s.settings = loaded
-				s.lastSaved = nil
-				_ = s.saveLocked()
+				if writeErr := writeFileAtomic(s.filePath, bakData); writeErr == nil {
+					s.lastSaved = append([]byte(nil), bakData...)
+				} else {
+					s.lastSaved = nil
+				}
 				return nil
 			}
 		}
@@ -240,12 +274,15 @@ func (s *Store) Load() error {
 
 	loaded, err := unmarshalSettingsWithDefaults(data)
 	if err != nil {
-		// 主文件 JSON 损坏时自动从 .bak 备份恢复并写回主文件
+		// 主文件 JSON 损坏时自动从 .bak 备份原子恢复回主文件，同时保持有效 .bak 完好无损
 		if bakData, bakErr := os.ReadFile(s.filePath + ".bak"); bakErr == nil && len(bakData) > 0 {
 			if bakLoaded, uErr := unmarshalSettingsWithDefaults(bakData); uErr == nil {
 				s.settings = bakLoaded
-				s.lastSaved = nil
-				_ = s.saveLocked()
+				if writeErr := writeFileAtomic(s.filePath, bakData); writeErr == nil {
+					s.lastSaved = append([]byte(nil), bakData...)
+				} else {
+					s.lastSaved = nil
+				}
 				return nil
 			}
 		}
@@ -265,8 +302,9 @@ func (s *Store) Save() error {
 	return s.saveLocked()
 }
 
-// saveLocked 在覆写主配置文件前，先将上一份有效配置备份至 .bak 文件，确保任何时刻至少有一份完整有效的数据；
+// saveLocked 在覆写主配置文件前，先将上一份有效配置原子备份至 .bak 文件，确保任何时刻至少有一份完整有效的数据；
 // 同时对比内存快照 s.lastSaved，若配置内容未发生任何实质变化则直接跳过写盘，保护用户 SSD/机械硬盘寿命。
+// 若主文件原子写入失败，s.lastSaved 保持不变并返回错误。
 func (s *Store) saveLocked() error {
 	data, err := json.MarshalIndent(s.settings, "", "  ")
 	if err != nil {
@@ -285,17 +323,26 @@ func (s *Store) saveLocked() error {
 
 	bakPath := s.filePath + ".bak"
 	if len(s.lastSaved) > 0 {
-		// 直接将内存中的上一份有效 JSON 写入 .bak 备份，确保断电或异常损坏时可 100% 自愈恢复
-		_ = os.WriteFile(bakPath, s.lastSaved, 0644)
+		// 将内存中的上一份有效 JSON 原子写入 .bak 备份，确保断电或异常损坏时可 100% 自愈恢复
+		if err := writeFileAtomic(bakPath, s.lastSaved); err != nil {
+			return err
+		}
 	} else if prev, readErr := os.ReadFile(s.filePath); readErr == nil && len(prev) > 0 {
-		_ = os.WriteFile(bakPath, prev, 0644)
+		// 仅在旧主文件为有效 JSON 时才备份至 .bak，严禁用损坏文件覆写有效备份
+		if _, validErr := unmarshalSettingsWithDefaults(prev); validErr == nil {
+			if err := writeFileAtomic(bakPath, prev); err != nil {
+				return err
+			}
+		}
 	}
-	if err := os.WriteFile(s.filePath, data, 0644); err != nil {
+	if err := writeFileAtomic(s.filePath, data); err != nil {
 		return err
 	}
 	if len(s.lastSaved) == 0 {
 		if _, statErr := os.Stat(bakPath); os.IsNotExist(statErr) {
-			_ = os.WriteFile(bakPath, data, 0644)
+			if err := writeFileAtomic(bakPath, data); err != nil {
+				return err
+			}
 		}
 	}
 	s.lastSaved = data

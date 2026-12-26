@@ -126,14 +126,16 @@ func DrawTrialExpiredLockout(f *flex.Frame, state *AppState, theme ui.Theme) {
 
 			f.Spacer()
 
-			// 调试测试环境免付费通道（方便本地开发、测试与审核）
-			if f.Button(IDBtnProSimFullTest, state.T("pro.test_sim_full")).Small().Ghost().Clicked() {
-				state.License.ActivateFullTest()
-				state.Persist()
-			}
-			if f.Button(IDBtnProSimTrial, state.T("pro.test_sim_trial")).Small().Ghost().Clicked() {
-				state.License.ResetToTrial(state.Now)
-				state.Persist()
+			// 调试测试环境免付费通道（仅在非 -tags store 构建中展示）
+			if allowDevLicenseControls {
+				if f.Button(IDBtnProSimFullTest, state.T("pro.test_sim_full")).Small().Ghost().Clicked() {
+					state.License.ActivateFullTest()
+					state.Persist()
+				}
+				if f.Button(IDBtnProSimTrial, state.T("pro.test_sim_trial")).Small().Ghost().Clicked() {
+					state.License.ResetToTrial(state.Now)
+					state.Persist()
+				}
 			}
 		})
 	})
@@ -245,32 +247,34 @@ func DrawProCenter(f *flex.Frame, state *AppState, theme ui.Theme) {
 		f.Column().FillWidth().Pad(16).Background(theme.Card).Radius(12).Border(1, theme.Border).Gap(12).Children(func() {
 			f.Text(state.T("pro.test_panel_title")).FontSize(15).Bold().Color(theme.Primary)
 
-			// 第一排：测试状态切换按钮（7天试用状态 / 永久免付完整测试版）
-			f.Row().Items(flex.Center).Gap(10).Children(func() {
-				btnSimTrial := f.Button(IDBtnProSimTrial, state.T("pro.test_sim_trial")).Small()
-				if plan == license.PlanTrial {
-					btnSimTrial.Outline()
-				} else {
-					btnSimTrial.Secondary()
-				}
-				if btnSimTrial.Clicked() {
-					state.License.ResetToTrial(state.Now)
-					state.Persist()
-				}
+			// 第一排：测试状态切换按钮（仅在非 -tags store 构建中展示）
+			if allowDevLicenseControls {
+				f.Row().Items(flex.Center).Gap(10).Children(func() {
+					btnSimTrial := f.Button(IDBtnProSimTrial, state.T("pro.test_sim_trial")).Small()
+					if plan == license.PlanTrial {
+						btnSimTrial.Outline()
+					} else {
+						btnSimTrial.Secondary()
+					}
+					if btnSimTrial.Clicked() {
+						state.License.ResetToTrial(state.Now)
+						state.Persist()
+					}
 
-				btnSimFull := f.Button(IDBtnProSimFullTest, state.T("pro.test_sim_full")).Small()
-				if plan == license.PlanFullTest {
-					btnSimFull.Outline()
-				} else {
-					btnSimFull.Secondary()
-				}
-				if btnSimFull.Clicked() {
-					state.License.ActivateFullTest()
-					state.Persist()
-				}
-			})
+					btnSimFull := f.Button(IDBtnProSimFullTest, state.T("pro.test_sim_full")).Small()
+					if plan == license.PlanFullTest {
+						btnSimFull.Outline()
+					} else {
+						btnSimFull.Secondary()
+					}
+					if btnSimFull.Clicked() {
+						state.License.ActivateFullTest()
+						state.Persist()
+					}
+				})
 
-			f.Divider()
+				f.Divider()
+			}
 
 			// 第二排：微软商店上架必备按钮（🔄 恢复购买 / ⚙️ 管理或取消订阅）
 			f.Row().Items(flex.Center).Gap(10).Children(func() {

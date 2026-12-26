@@ -84,6 +84,7 @@ func TestScaleWAVVolumeInto(t *testing.T) {
 
 func TestEngineStateSync(t *testing.T) {
 	eng := NewEngine()
+	eng.SetMuted(true)
 
 	// 1. Trigger alarm ringing
 	eng.SyncState(true, "Gentle Chime", false, "", 0)

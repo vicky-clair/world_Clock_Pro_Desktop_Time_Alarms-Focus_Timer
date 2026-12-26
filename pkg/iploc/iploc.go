@@ -97,21 +97,88 @@ func (info Info) FormatBadge(lang string) string {
 	}
 }
 
-// Service 管理公网 IP 定位的后台异步拉取与内存缓存。
+const (
+	defaultIPEndpoint  = "https://ipwho.is/"
+	maxIPResponseBytes = 64 * 1024 // 64 KiB 响应体硬上限，防超大/恶意响应内存放大
+)
+
+// backoffDuration 按 5m → 15m → 60m 返回网络失败后的指数退避等待时长，防止离线重试风暴。
+func backoffDuration(failCount int) time.Duration {
+	switch {
+	case failCount <= 1:
+		return 5 * time.Minute
+	case failCount == 2:
+		return 15 * time.Minute
+	default:
+		return 60 * time.Minute
+	}
+}
+
+// blockHTTPSDowngrade 禁止重定向从 HTTPS 降级为明文 HTTP，并限制最大重定向次数。
+func blockHTTPSDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return fmt.Errorf("stopped after 5 redirects")
+	}
+	if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("blocked insecure redirect from https to %s", req.URL.Scheme)
+	}
+	return nil
+}
+
+// localizeCountryName 按 ISO 3166-1 alpha-2 国家码将英文国家名本地化为简体中文或日文；未命中时保留上游原值。
+func localizeCountryName(code, fallback, lang string) string {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" || (lang != "zh" && lang != "ja") {
+		return fallback
+	}
+	zhMap := map[string]string{
+		"CN": "中国", "US": "美国", "JP": "日本", "GB": "英国", "SG": "新加坡",
+		"HK": "中国香港", "TW": "中国台湾", "MO": "中国澳门", "KR": "韩国", "DE": "德国",
+		"FR": "法国", "CA": "加拿大", "AU": "澳大利亚", "NZ": "新西兰", "RU": "俄罗斯",
+		"IN": "印度", "BR": "巴西", "NL": "荷兰", "CH": "瑞士", "SE": "瑞典",
+		"IT": "意大利", "ES": "西班牙", "MY": "马来西亚", "TH": "泰国", "VN": "越南",
+		"ID": "印度尼西亚", "PH": "菲律宾", "AE": "阿联酋", "IE": "爱尔兰",
+	}
+	jaMap := map[string]string{
+		"CN": "中国", "US": "アメリカ", "JP": "日本", "GB": "イギリス", "SG": "シンガポール",
+		"HK": "香港", "TW": "台湾", "MO": "マカオ", "KR": "韓国", "DE": "ドイツ",
+		"FR": "フランス", "CA": "カナダ", "AU": "オーストラリア", "NZ": "ニュージーランド", "RU": "ロシア",
+		"IN": "インド", "BR": "ブラジル", "NL": "オランダ", "CH": "スイス", "SE": "スウェーデン",
+		"IT": "イタリア", "ES": "スペイン", "MY": "マレーシア", "TH": "タイ", "VN": "ベトナム",
+		"ID": "インドネシア", "PH": "フィリピン", "AE": "アラブ首長国連邦", "IE": "アイルランド",
+	}
+	if lang == "zh" {
+		if v, ok := zhMap[code]; ok {
+			return v
+		}
+	} else if lang == "ja" {
+		if v, ok := jaMap[code]; ok {
+			return v
+		}
+	}
+	return fallback
+}
+
+// Service 管理公网 IP 定位的后台异步拉取、内存缓存与失败指数退避。
 type Service struct {
-	mu         sync.RWMutex
-	cached     Info
-	cachedLang string
-	inFlight   bool
-	httpClient *http.Client
-	fetchFunc  func(lang string) (Info, error) // 用于单元测试注入 mock
+	mu          sync.RWMutex
+	cached      Info
+	cachedLang  string
+	inFlight    bool
+	failCount   int
+	nextRetryAt time.Time
+	endpointURL string
+	httpClient  *http.Client
+	fetchFunc   func(lang string) (Info, error) // 用于单元测试注入 mock
 }
 
 // NewService 创建 IP 定位服务实例。
 func NewService() *Service {
 	return &Service{
+		endpointURL: defaultIPEndpoint,
 		httpClient: &http.Client{
-			Timeout: 4 * time.Second,
+			Timeout:       4 * time.Second,
+			CheckRedirect: blockHTTPSDowngrade,
 		},
 	}
 }
@@ -128,6 +195,8 @@ func (s *Service) SetMockFetcher(fn func(lang string) (Info, error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fetchFunc = fn
+	s.failCount = 0
+	s.nextRetryAt = time.Time{}
 }
 
 // SetCached 用于直接设置或预加载已解析的 IP 定位信息（供测试与特定离线预设使用）。
@@ -138,14 +207,18 @@ func (s *Service) SetCached(info Info, lang string) {
 	info.UpdatedAt = time.Now()
 	s.cached = info
 	s.cachedLang = lang
+	s.failCount = 0
+	s.nextRetryAt = time.Time{}
 }
 
-// EnsureFresh 获取当前缓存的 IP 定位信息；若未获取过或缓存超过 6 小时，后台异步触发一次刷新。
+// EnsureFresh 获取当前缓存的 IP 定位信息；若未获取过或缓存超过 6 小时且未处于失败退避期，后台异步触发一次刷新。
 func (s *Service) EnsureFresh(lang string, onUpdate func()) Info {
+	now := time.Now()
 	s.mu.RLock()
 	info := s.cached
 	langChanged := s.cachedLang != "" && s.cachedLang != lang
-	needsFetch := !info.IsSuccess || langChanged || time.Since(info.UpdatedAt) > 6*time.Hour
+	inBackoff := !s.nextRetryAt.IsZero() && now.Before(s.nextRetryAt)
+	needsFetch := (!info.IsSuccess || langChanged || now.Sub(info.UpdatedAt) > 6*time.Hour) && !inBackoff
 	s.mu.RUnlock()
 
 	if needsFetch {
@@ -154,10 +227,11 @@ func (s *Service) EnsureFresh(lang string, onUpdate func()) Info {
 	return info
 }
 
-// TriggerFetchAsync 后台异步拉取 IP 定位信息。
+// TriggerFetchAsync 后台异步拉取 IP 定位信息（遵循并发去重与失败指数退避）。
 func (s *Service) TriggerFetchAsync(lang string, onComplete func()) {
+	now := time.Now()
 	s.mu.Lock()
-	if s.inFlight {
+	if s.inFlight || (!s.nextRetryAt.IsZero() && now.Before(s.nextRetryAt)) {
 		s.mu.Unlock()
 		return
 	}
@@ -181,83 +255,103 @@ func (s *Service) TriggerFetchAsync(lang string, onComplete func()) {
 		}
 
 		if err == nil && info.Country != "" {
+			info.Country = localizeCountryName(info.CountryCode, info.Country, lang)
 			info.IsSuccess = true
 			info.UpdatedAt = time.Now()
 			s.mu.Lock()
 			s.cached = info
 			s.cachedLang = lang
+			s.failCount = 0
+			s.nextRetryAt = time.Time{}
 			s.mu.Unlock()
 
 			if onComplete != nil {
 				onComplete()
 			}
+			return
 		}
+
+		// 网络失败或上游异常：记录指数退避（5m → 15m → 60m），避免离线环境下每帧重试风暴
+		s.mu.Lock()
+		s.failCount++
+		s.nextRetryAt = time.Now().Add(backoffDuration(s.failCount))
+		s.mu.Unlock()
 	}()
 }
 
 func (s *Service) doFetch(lang string) (Info, error) {
-	apiLang := "zh-CN"
-	switch lang {
-	case "en":
-		apiLang = "en"
-	case "ja":
-		apiLang = "ja"
+	s.mu.RLock()
+	endpoint := s.endpointURL
+	client := s.httpClient
+	s.mu.RUnlock()
+	if endpoint == "" {
+		endpoint = defaultIPEndpoint
 	}
 
-	url := fmt.Sprintf("http://ip-api.com/json/?lang=%s", apiLang)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return Info{}, err
 	}
 	req.Header.Set("User-Agent", "XiaoruIntegratedClockDesktop/1.0 (+https://github.com/vicky-clair/world_Clock_Pro_Desktop_Time_Alarms-Focus_Timer)")
+	req.Header.Set("Accept", "application/json")
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return Info{}, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return Info{}, fmt.Errorf("ip-api status code %d", resp.StatusCode)
+		return Info{}, fmt.Errorf("ip geo status code %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxIPResponseBytes+1))
 	if err != nil {
 		return Info{}, err
 	}
+	if len(body) > maxIPResponseBytes {
+		return Info{}, fmt.Errorf("ip geo response exceeded %d bytes", maxIPResponseBytes)
+	}
 
 	var raw struct {
-		Status      string  `json:"status"`
+		Success     *bool   `json:"success"`
+		IP          string  `json:"ip"`
 		Country     string  `json:"country"`
-		CountryCode string  `json:"countryCode"`
-		RegionName  string  `json:"regionName"`
+		CountryCode string  `json:"country_code"`
+		Region      string  `json:"region"`
 		City        string  `json:"city"`
-		Lat         float64 `json:"lat"`
-		Lon         float64 `json:"lon"`
-		Timezone    string  `json:"timezone"`
-		ISP         string  `json:"isp"`
-		Query       string  `json:"query"`
+		Latitude    float64 `json:"latitude"`
+		Longitude   float64 `json:"longitude"`
+		Timezone    struct {
+			ID string `json:"id"`
+		} `json:"timezone"`
+		Connection struct {
+			ISP string `json:"isp"`
+		} `json:"connection"`
 	}
 
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return Info{}, err
 	}
-	if raw.Status != "success" {
-		return Info{}, fmt.Errorf("ip-api returned status %s", raw.Status)
+	if raw.Success != nil && !*raw.Success {
+		return Info{}, fmt.Errorf("ip geo service reported failure")
+	}
+	if strings.TrimSpace(raw.Country) == "" {
+		return Info{}, fmt.Errorf("ip geo response missing country")
 	}
 
 	return Info{
-		IP:          raw.Query,
-		Country:     raw.Country,
+		IP:          raw.IP,
+		Country:     localizeCountryName(raw.CountryCode, raw.Country, lang),
 		CountryCode: raw.CountryCode,
-		RegionName:  raw.RegionName,
+		RegionName:  raw.Region,
 		City:        raw.City,
-		Latitude:    raw.Lat,
-		Longitude:   raw.Lon,
-		Timezone:    raw.Timezone,
-		ISP:         raw.ISP,
+		Latitude:    raw.Latitude,
+		Longitude:   raw.Longitude,
+		Timezone:    raw.Timezone.ID,
+		ISP:         raw.Connection.ISP,
 	}, nil
 }

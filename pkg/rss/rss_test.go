@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -111,5 +112,68 @@ func TestFetchHistoryTodayMockAPIs(t *testing.T) {
 	enItems, _, err := store.FetchHistoryToday(context.Background(), 11, 6, "en")
 	if err != nil || len(enItems) != 1 {
 		t.Fatalf("FetchHistoryToday en failed: err=%v, len=%d", err, len(enItems))
+	}
+}
+
+func TestFetchHistoryTodaySubTimeoutFallback(t *testing.T) {
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/baidu/") {
+			// Simulate primary provider hanging longer than providerTTL
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{
+			"events": [
+				{
+					"text": "Fallback Wikipedia event succeeded.",
+					"year": 1999,
+					"pages": [{"normalizedtitle": "Fallback Title", "extract": "Fallback extract"}]
+				}
+			]
+		}`)
+	}))
+	defer mockSrv.Close()
+
+	store := NewFeedStore()
+	store.baiduURLFmt = mockSrv.URL + "/baidu/%02d.json"
+	store.wikiURLFmt = mockSrv.URL + "/wiki/%s/%02d/%02d"
+	store.providerTTL = 80 * time.Millisecond
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	items, src, err := store.FetchHistoryToday(ctx, 11, 6, "zh")
+	if err != nil {
+		t.Fatalf("expected fallback to Wikipedia after primary sub-timeout, got err: %v", err)
+	}
+	if len(items) != 1 || items[0].Year != "1999" {
+		t.Fatalf("unexpected fallback items: %+v", items)
+	}
+	if !strings.Contains(src, "Wikipedia") {
+		t.Fatalf("expected Wikipedia fallback source, got %q", src)
+	}
+}
+
+func TestRSSHTTPSDowngradeBlocked(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.com/downgraded", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	client := srv.Client()
+	client.CheckRedirect = blockHTTPSDowngrade
+
+	_, err := fetchWikipediaHistory(context.Background(), client, srv.URL+"/%s/%02d/%02d", "en", 11, 6)
+	if err == nil {
+		t.Fatal("expected HTTPS->HTTP redirect to be blocked")
+	}
+	if !strings.Contains(err.Error(), "blocked insecure redirect") {
+		t.Fatalf("expected blocked insecure redirect error, got: %v", err)
 	}
 }

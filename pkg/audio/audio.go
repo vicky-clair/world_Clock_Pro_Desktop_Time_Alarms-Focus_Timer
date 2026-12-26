@@ -19,6 +19,7 @@ type Engine struct {
 	activeVolBucket int       // 当前循环音频对应的 10% 步进软件音量档位 (1 ~ 10)
 	lastVolume      float32   // 上一次设置的硬件音量比例
 	previewKey      string    // 当前正在试听的单次音频标识
+	muted           bool      // 静音模式（单元测试注入，跳过底层硬件发声但保留完整状态机更新）
 }
 
 // NewEngine 创建并初始化音频播放引擎。
@@ -27,6 +28,13 @@ func NewEngine() *Engine {
 		lastVolume:      1.0,
 		activeVolBucket: 10,
 	}
+}
+
+// SetMuted 控制是否禁用底层硬件音频输出（供单元测试静音验证状态机使用）。
+func (e *Engine) SetMuted(muted bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.muted = muted
 }
 
 // quantizeVolumeBucket 将 [0.0, 1.0] 音量映射为 1 ~ 10 的 10% 整数档位，用于驱动睡眠渐弱阶段的软件 PCM 振幅阶梯衰减。
@@ -73,7 +81,9 @@ func (e *Engine) SyncState(alarmRinging bool, alarmSound string, sleepActive boo
 			e.activeVolBucket = 10
 			e.previewKey = ""
 			e.setVolumeLocked(1.0)
-			platformPlayMemoryWAV(wav, true)
+			if !e.muted {
+				platformPlayMemoryWAV(wav, true)
+			}
 		} else {
 			e.setVolumeLocked(1.0)
 		}
@@ -90,7 +100,9 @@ func (e *Engine) SyncState(alarmRinging bool, alarmSound string, sleepActive boo
 			e.activeVolBucket = bucket
 			e.previewKey = ""
 			e.setVolumeLocked(sleepVolume)
-			platformPlayMemoryWAV(wav, true)
+			if !e.muted {
+				platformPlayMemoryWAV(wav, true)
+			}
 		} else {
 			e.setVolumeLocked(sleepVolume)
 		}
@@ -99,7 +111,9 @@ func (e *Engine) SyncState(alarmRinging bool, alarmSound string, sleepActive boo
 
 	// 若之前正在循环播放闹钟或助眠音，现已停止则先停止硬件发声，再释放缓冲区引用并恢复默认音量
 	if e.activeKey != "" {
-		platformStopSound()
+		if !e.muted {
+			platformStopSound()
+		}
 		e.activeKey = ""
 		e.activeVolBucket = 10
 		e.prevBuf = e.activeBuf
@@ -120,7 +134,9 @@ func (e *Engine) PreviewAlarm(soundName string) {
 	e.activeVolBucket = 9
 	e.previewKey = "alarm:" + soundName
 	e.setVolumeLocked(0.9)
-	platformPlayMemoryWAV(wav, false)
+	if !e.muted {
+		platformPlayMemoryWAV(wav, false)
+	}
 }
 
 // PreviewAmbient 手动单次试听指定的睡眠环境白噪音。
@@ -128,7 +144,9 @@ func (e *Engine) PreviewAmbient(ambientName string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if ambientName == "" || ambientName == "Mute (Silent)" {
-		platformStopSound()
+		if !e.muted {
+			platformStopSound()
+		}
 		e.activeKey = ""
 		e.previewKey = ""
 		e.prevBuf = e.activeBuf
@@ -140,7 +158,9 @@ func (e *Engine) PreviewAmbient(ambientName string) {
 	e.activeVolBucket = 8
 	e.previewKey = "ambient:" + ambientName
 	e.setVolumeLocked(0.8)
-	platformPlayMemoryWAV(wav, false)
+	if !e.muted {
+		platformPlayMemoryWAV(wav, false)
+	}
 }
 
 // Stop 立即停止一切正在播放或试听的音频。
@@ -148,7 +168,9 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.activeKey != "" || e.previewKey != "" {
-		platformStopSound()
+		if !e.muted {
+			platformStopSound()
+		}
 		e.activeKey = ""
 		e.previewKey = ""
 		e.activeVolBucket = 10
@@ -177,5 +199,7 @@ func (e *Engine) setVolumeLocked(vol float32) {
 		return
 	}
 	e.lastVolume = vol
-	platformSetVolume(vol)
+	if !e.muted {
+		platformSetVolume(vol)
+	}
 }

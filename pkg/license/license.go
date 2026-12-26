@@ -119,9 +119,9 @@ func (m *Manager) IsFeatureUnlocked(now time.Time) bool {
 		now = time.Now()
 	}
 
-	// 防回拨系统时钟作弊检测：若系统时钟比记录的最后运行时间倒退超过 1 小时，且处于试用模式，直接判定试用无效锁定
+	// 防回拨系统时钟作弊检测：若系统时钟比记录的最后运行时间倒退超过 1 小时，对试用及本地计时订阅计划均直接判定锁定
 	if m.cfg.LastSeenUnix > 0 && now.Unix() < m.cfg.LastSeenUnix-3600 {
-		if m.cfg.Plan == PlanTrial {
+		if m.cfg.Plan == PlanTrial || m.cfg.Plan == PlanMonthly || m.cfg.Plan == PlanYearly {
 			return false
 		}
 	}

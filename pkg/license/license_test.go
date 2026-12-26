@@ -82,3 +82,30 @@ func TestLicenseTrialAndSubscriptions(t *testing.T) {
 		t.Fatal("expected IsFeatureUnlocked to be false when clock is rolled back")
 	}
 }
+
+func TestLicenseClockRollbackOnPaidPlans(t *testing.T) {
+	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+
+	// Monthly plan must reject >1h clock rollback
+	mgrMonthly := NewManager(Config{}, now)
+	mgrMonthly.ActivateMonthly(now)
+	if !mgrMonthly.IsFeatureUnlocked(now.Add(30 * time.Minute)) {
+		t.Fatal("expected monthly plan unlocked for normal forward time")
+	}
+	if !mgrMonthly.IsFeatureUnlocked(now.Add(-15 * time.Minute)) {
+		t.Fatal("expected monthly plan tolerant of small (<1h) clock skew")
+	}
+	if mgrMonthly.IsFeatureUnlocked(now.Add(-2 * time.Hour)) {
+		t.Fatal("expected monthly plan locked when clock is rolled back >1h")
+	}
+
+	// Yearly plan must also reject >1h clock rollback
+	mgrYearly := NewManager(Config{}, now)
+	mgrYearly.ActivateYearly(now)
+	if !mgrYearly.IsFeatureUnlocked(now.Add(24 * time.Hour)) {
+		t.Fatal("expected yearly plan unlocked for normal forward time")
+	}
+	if mgrYearly.IsFeatureUnlocked(now.Add(-2 * time.Hour)) {
+		t.Fatal("expected yearly plan locked when clock is rolled back >1h")
+	}
+}

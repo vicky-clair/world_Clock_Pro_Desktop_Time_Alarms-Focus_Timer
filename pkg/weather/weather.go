@@ -52,22 +52,52 @@ func FormatTemperature(celsius float32, fahrenheit bool) string {
 // CoordResolverFunc 根据城市 ID 解析对应的经纬度坐标。
 type CoordResolverFunc func(cityID string) (lat, lon float64, ok bool)
 
-// Service 管理城市天气快照内存缓存、异步后台天气拉取与离线气象兜底。
+// weatherBackoffDuration 按 5m → 15m → 60m 返回天气接口失败后的指数退避等待时长，杜绝离线重试风暴。
+func weatherBackoffDuration(failCount int) time.Duration {
+	switch {
+	case failCount <= 1:
+		return 5 * time.Minute
+	case failCount == 2:
+		return 15 * time.Minute
+	default:
+		return 60 * time.Minute
+	}
+}
+
+// blockHTTPSDowngrade 禁止重定向从 HTTPS 降级为明文 HTTP，并限制最大重定向次数。
+func blockHTTPSDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return fmt.Errorf("stopped after 5 redirects")
+	}
+	if len(via) > 0 && via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("blocked insecure redirect from https to %s", req.URL.Scheme)
+	}
+	return nil
+}
+
+// Service 管理城市天气快照内存缓存、异步后台天气拉取、失败指数退避与离线气象兜底。
 type Service struct {
 	mu            sync.RWMutex
 	cache         map[string]Snapshot
 	inFlight      map[string]bool
+	failCount     map[string]int
+	nextRetryAt   map[string]time.Time
 	coordResolver CoordResolverFunc
+	baseURL       string
 	httpClient    *http.Client
 }
 
 // NewService 创建并初始化全球气象服务。
 func NewService() *Service {
 	s := &Service{
-		cache:    make(map[string]Snapshot),
-		inFlight: make(map[string]bool),
+		cache:       make(map[string]Snapshot),
+		inFlight:    make(map[string]bool),
+		failCount:   make(map[string]int),
+		nextRetryAt: make(map[string]time.Time),
+		baseURL:     "https://api.open-meteo.com/v1/forecast",
 		httpClient: &http.Client{
-			Timeout: 5 * time.Second,
+			Timeout:       5 * time.Second,
+			CheckRedirect: blockHTTPSDowngrade,
 		},
 	}
 	s.populateDefaults()
@@ -101,14 +131,17 @@ func (s *Service) GetWeather(cityID string) Snapshot {
 	return snap
 }
 
-// EnsureFresh 获取指定城市的天气快照；若缓存已超过 6 小时或尚未获取过真实在线天气，
+// EnsureFresh 获取指定城市的天气快照；若缓存已超过 6 小时或尚未获取过真实在线天气（且未处于失败退避期），
 // 会在后台协程异步请求 Open-Meteo 真实气象 API，获取完成后调用 onUpdate 触发单次重绘。
 func (s *Service) EnsureFresh(cityID string, onUpdate func()) Snapshot {
+	now := time.Now()
 	s.mu.RLock()
 	snap, exists := s.cache[cityID]
+	retryAt := s.nextRetryAt[cityID]
 	s.mu.RUnlock()
 
-	needsFetch := !exists || !snap.IsLive || time.Since(snap.UpdatedAt) > 6*time.Hour
+	inBackoff := !retryAt.IsZero() && now.Before(retryAt)
+	needsFetch := (!exists || !snap.IsLive || now.Sub(snap.UpdatedAt) > 6*time.Hour) && !inBackoff
 	if needsFetch {
 		s.TriggerFetchAsync(cityID, onUpdate)
 	}
@@ -121,11 +154,14 @@ func (s *Service) EnsureFresh(cityID string, onUpdate func()) Snapshot {
 
 // EnsureFreshCoords 根据指定经纬度获取实时天气快照（支持按 IP 定位坐标获取当地天气），严格每 6 小时自动更新一次。
 func (s *Service) EnsureFreshCoords(id string, lat, lon float64, onUpdate func()) Snapshot {
+	now := time.Now()
 	s.mu.RLock()
 	snap, exists := s.cache[id]
+	retryAt := s.nextRetryAt[id]
 	s.mu.RUnlock()
 
-	needsFetch := !exists || !snap.IsLive || time.Since(snap.UpdatedAt) > 6*time.Hour
+	inBackoff := !retryAt.IsZero() && now.Before(retryAt)
+	needsFetch := (!exists || !snap.IsLive || now.Sub(snap.UpdatedAt) > 6*time.Hour) && !inBackoff
 	if needsFetch {
 		s.TriggerFetchCoordsAsync(id, lat, lon, onUpdate)
 	}
@@ -138,8 +174,9 @@ func (s *Service) EnsureFreshCoords(id string, lat, lon float64, onUpdate func()
 
 // TriggerFetchCoordsAsync 异步向 Open-Meteo 开放气象 API 发起精确经纬度实时天气观测请求。
 func (s *Service) TriggerFetchCoordsAsync(id string, lat, lon float64, onComplete func()) {
+	now := time.Now()
 	s.mu.Lock()
-	if s.inFlight[id] {
+	if s.inFlight[id] || (!s.nextRetryAt[id].IsZero() && now.Before(s.nextRetryAt[id])) {
 		s.mu.Unlock()
 		return
 	}
@@ -157,18 +194,26 @@ func (s *Service) TriggerFetchCoordsAsync(id string, lat, lon float64, onComplet
 		if err == nil {
 			s.mu.Lock()
 			s.cache[id] = snap
+			delete(s.failCount, id)
+			delete(s.nextRetryAt, id)
 			s.mu.Unlock()
 			if onComplete != nil {
 				onComplete()
 			}
+			return
 		}
+		s.mu.Lock()
+		s.failCount[id]++
+		s.nextRetryAt[id] = time.Now().Add(weatherBackoffDuration(s.failCount[id]))
+		s.mu.Unlock()
 	}()
 }
 
 // TriggerFetchAsync 异步向 Open-Meteo 开放气象 API 发起实时天气观测请求。
 func (s *Service) TriggerFetchAsync(cityID string, onComplete func()) {
+	now := time.Now()
 	s.mu.Lock()
-	if s.inFlight[cityID] {
+	if s.inFlight[cityID] || (!s.nextRetryAt[cityID].IsZero() && now.Before(s.nextRetryAt[cityID])) {
 		s.mu.Unlock()
 		return
 	}
@@ -196,11 +241,18 @@ func (s *Service) TriggerFetchAsync(cityID string, onComplete func()) {
 		if err == nil {
 			s.mu.Lock()
 			s.cache[cityID] = snap
+			delete(s.failCount, cityID)
+			delete(s.nextRetryAt, cityID)
 			s.mu.Unlock()
 			if onComplete != nil {
 				onComplete()
 			}
+			return
 		}
+		s.mu.Lock()
+		s.failCount[cityID]++
+		s.nextRetryAt[cityID] = time.Now().Add(weatherBackoffDuration(s.failCount[cityID]))
+		s.mu.Unlock()
 	}()
 }
 
@@ -214,9 +266,17 @@ type openMeteoResponse struct {
 }
 
 func (s *Service) fetchOpenMeteo(cityID string, lat, lon float64) (Snapshot, error) {
+	s.mu.RLock()
+	base := s.baseURL
+	client := s.httpClient
+	s.mu.RUnlock()
+	if base == "" {
+		base = "https://api.open-meteo.com/v1/forecast"
+	}
+
 	url := fmt.Sprintf(
-		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-		lat, lon,
+		"%s?latitude=%.4f&longitude=%.4f&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+		base, lat, lon,
 	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -228,7 +288,7 @@ func (s *Service) fetchOpenMeteo(cityID string, lat, lon float64) (Snapshot, err
 	}
 	req.Header.Set("User-Agent", "XiaoruIntegratedClockDesktop/1.0 (+https://github.com/vicky-clair/world_Clock_Pro_Desktop_Time_Alarms-Focus_Timer)")
 
-	resp, err := s.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return Snapshot{}, err
 	}

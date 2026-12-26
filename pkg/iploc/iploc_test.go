@@ -1,7 +1,11 @@
 package iploc
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -103,5 +107,98 @@ func TestServiceMockFetch(t *testing.T) {
 	}
 	if !updated {
 		t.Fatal("expected onUpdate callback to be invoked")
+	}
+}
+
+func TestIPLocHTTPSDowngradeBlocked(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://example.com/downgraded", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	svc := NewService()
+	client := srv.Client()
+	client.CheckRedirect = blockHTTPSDowngrade
+	svc.httpClient = client
+	svc.endpointURL = srv.URL
+
+	_, err := svc.doFetch("en")
+	if err == nil {
+		t.Fatal("expected HTTPS->HTTP redirect to be blocked")
+	}
+	if !strings.Contains(err.Error(), "blocked insecure redirect") {
+		t.Fatalf("expected blocked insecure redirect error, got: %v", err)
+	}
+}
+
+func TestIPLocOversizedResponseRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(strings.Repeat("a", maxIPResponseBytes+128)))
+	}))
+	defer srv.Close()
+
+	svc := NewService()
+	svc.endpointURL = srv.URL
+
+	_, err := svc.doFetch("en")
+	if err == nil {
+		t.Fatal("expected oversized response to be rejected")
+	}
+	if !strings.Contains(err.Error(), "exceeded") {
+		t.Fatalf("expected size limit error, got: %v", err)
+	}
+}
+
+func TestIPLocFailureBackoff(t *testing.T) {
+	svc := NewService()
+	var calls atomic.Int32
+	svc.SetMockFetcher(func(lang string) (Info, error) {
+		calls.Add(1)
+		return Info{}, errors.New("network unreachable")
+	})
+
+	svc.EnsureFresh("zh", nil)
+
+	// Wait for the background goroutine to finish and record backoff
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		svc.mu.RLock()
+		inFlight := svc.inFlight
+		failCount := svc.failCount
+		retryAt := svc.nextRetryAt
+		svc.mu.RUnlock()
+		if !inFlight && failCount > 0 && !retryAt.IsZero() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 initial fetch attempt, got %d", got)
+	}
+
+	// Subsequent calls during backoff window must NOT fire another fetch
+	svc.EnsureFresh("zh", nil)
+	svc.TriggerFetchAsync("zh", nil)
+	time.Sleep(25 * time.Millisecond)
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected backoff to suppress retries, got %d total calls", got)
+	}
+}
+
+func TestLocalizeCountryName(t *testing.T) {
+	if got := localizeCountryName("CN", "China", "zh"); got != "中国" {
+		t.Fatalf("expected 中国, got %q", got)
+	}
+	if got := localizeCountryName("US", "United States", "ja"); got != "アメリカ" {
+		t.Fatalf("expected アメリカ, got %q", got)
+	}
+	if got := localizeCountryName("JP", "Japan", "en"); got != "Japan" {
+		t.Fatalf("expected Japan, got %q", got)
+	}
+	if got := localizeCountryName("ZZ", "Unknownland", "zh"); got != "Unknownland" {
+		t.Fatalf("expected fallback Unknownland, got %q", got)
 	}
 }

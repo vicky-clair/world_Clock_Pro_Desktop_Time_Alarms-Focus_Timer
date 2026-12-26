@@ -34,7 +34,7 @@
 
 ## 1. 项目概述与设计哲学
 
-**小瑞综合时钟桌面**（英文：**Xiaoru Integrated Clock Desktop**，日文：**小瑞総合時計デスクトップ**）是一款基于 Go 语言与 [Viva](https://github.com/vivaui/viva) GPU 原生桌面框架构建的现代化全功能时间工作台。应用无任何 WebView、HTML/CSS 或 JavaScript 运行时开销，编译后为单一原生可执行文件（约 8.1 MiB）。
+**小瑞综合时钟桌面**（英文：**Xiaoru Integrated Clock Desktop**，日文：**小瑞総合時計デスクトップ**）是一款基于 Go 语言与 [Viva](https://github.com/vivaui/viva) GPU 原生桌面框架构建的现代化全功能时间工作台。应用无任何 WebView、HTML/CSS 或 JavaScript 运行时开销，编译后为单一原生 Windows 可执行文件（保留 Go 符号表、内嵌 PE 资源与 Authenticode 签名后约 13.04 MiB）。
 
 ### 核心设计准则（严格遵循 `AGENTS.md`）
 1. **声明式值类型绘制（Painting is the UI）**：UI 即绘制函数，每帧重绘通过值类型声明界面布局，不在业务层维护脆弱的 DOM 或 Retained-Mode 节点树。
@@ -67,7 +67,7 @@ the-world-clock-on-the-desktop/
 │   │   ├── player_windows.go     # Windows 原生 winmm.dll (PlaySoundW / waveOutSetVolume) 异步播放实现
 │   │   └── audio_test.go
 │   ├── clock/
-│   │   ├── clock.go              # 12H/24H 格式化、整秒/整分重绘延迟计算、模拟表盘三角几何计算
+│   │   ├── clock.go              # 12H/24H 格式化、整秒/整分重绘延迟计算
 │   │   ├── location.go           # 操作系统所在国家/地区、代表城市与本地时区自动识别
 │   │   ├── location_windows.go   # Windows Kernel32 区域与系统时区原生检测
 │   │   ├── lunar.go              # 高精度离线农历算法 (1900-2050)、天干地支、生肖与公历/农历双历格式化

@@ -17,6 +17,9 @@ import (
 	"github.com/vivaui/viva/ui"
 )
 
+// AppWindowTitle 是应用主窗口的唯一共享标题常量（供 Viva Window Title 与 Win32 FindWindowW 统一引用，防止漂移）。
+const AppWindowTitle = "小瑞综合时钟桌面 | Xiaoru Integrated Clock Desktop"
+
 // NewAppConfig 构建 小瑞综合时钟桌面 (Xiaoru Integrated Clock Desktop) 应用的 Viva 窗口配置、绘制回调与生命周期钩子。
 // NewAppConfig creates the Viva app configuration for Xiaoru Integrated Clock Desktop.
 func NewAppConfig(state *AppState) app.Config {
@@ -25,7 +28,7 @@ func NewAppConfig(state *AppState) app.Config {
 
 	cfg := app.Config{
 		Tree:        &Tree,
-		Title:       "小瑞综合时钟桌面 | Xiaoru Integrated Clock Desktop",
+		Title:       AppWindowTitle,
 		Width:       840,
 		Height:      580,
 		Invalidator: &inv,
@@ -106,33 +109,40 @@ func NewAppConfig(state *AppState) app.Config {
 		}
 		state.lastAlarmActive = alarmActive
 
-		// 5. 判断是否存在需要高频刷新（约 25 FPS）的活动秒表、倒计时或番茄钟
-		fastTick := unlocked && (timerRunning || state.Stopwatch.State() == timer.StateRunning)
+		// 5. 仅在毫秒级秒表运行时启用 40ms (~25 FPS) 高频重绘；
+		// 倒计时与番茄钟仅按整秒刷新，避免无意义的 25 FPS 空转。
+		fastTick := unlocked && state.Stopwatch.State() == timer.StateRunning
+		pomodoroActive := false
 		if unlocked {
 			trStatus := state.Tracker.Status()
 			if trStatus == "Working" || trStatus == "Short Break" || trStatus == "Big Break" {
-				fastTick = true
+				pomodoroActive = true
 			}
 		}
 
 		// 6. 严格遵守 Viva 框架“空闲零重绘”准则：
 		// 绝不运行后台忙碌轮询！仅在需要更新画面的精确时刻预约下一帧重绘：
 		if fastTick {
-			canvas.RequestFrameIn(40 * time.Millisecond) // 秒表/倒计时运行期间按 40ms (~25 fps) 刷新
+			canvas.RequestFrameIn(40 * time.Millisecond) // 仅秒表运行期间按 40ms (~25 fps) 刷新
 		} else {
-			delay := clock.NextBoundaryDelay(now, settings.ShowSeconds || sleepPlaying)
+			needSecond := settings.ShowSeconds || sleepPlaying || (unlocked && (timerRunning || pomodoroActive))
+			delay := clock.NextBoundaryDelay(now, needSecond)
 			if wpDelay := state.Wallpaper.NextSlideDelay(now); wpDelay > 0 && wpDelay < delay {
 				delay = wpDelay
 			}
 			canvas.RequestFrameIn(delay)
 		}
 
-		// 6b. 后台精准定时唤醒双重保障：为下一个即将到达的闹钟预约后台单次唤醒，
+		// 6b. 后台精准定时唤醒双重保障：为闹钟、运行中倒计时、番茄钟与睡眠定时中最早到期项预约单次去重唤醒，
 		// 确保即使窗口被隐藏（Hide 到系统托盘）、没有任何用户交互，也能在到点时刻精准唤醒触发：
 		if unlocked {
-			if nextAlarm, ok := state.Scheduler.NextOccurrence(now); ok {
-				state.SchedulePreciseWake(nextAlarm)
+			if nextWake, ok := state.NextWakeDeadline(now); ok {
+				state.SchedulePreciseWake(nextWake)
+			} else {
+				state.CancelPreciseWake()
 			}
+		} else {
+			state.CancelPreciseWake()
 		}
 
 		// 7. 绘制窗口根背景色与自定义壁纸图层
@@ -245,8 +255,10 @@ func NewAppConfig(state *AppState) app.Config {
 		allow()
 	}
 
-	// 窗口销毁前兜底保存最新状态并停止音频输出
+	// 窗口销毁前兜底保存最新状态、取消后台定时器并停止音频输出
 	cfg.OnClosed = func() {
+		state.CancelPreciseWake()
+		state.CancelEdgeVerifyTimer()
 		if state.Audio != nil {
 			state.Audio.Stop()
 		}

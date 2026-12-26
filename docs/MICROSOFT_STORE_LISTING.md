@@ -47,7 +47,7 @@
 • 界面字体近两倍超大呈现（115-120px 时间大字、28px 阳历、24px 农历、20px 节日徽章），远距离一目了然。
 • 高精度离线农历算法，并排清晰呈现天干地支年份、生肖与农历月日（如 🌙 农历 丙午年(马年) 九月廿九）。
 • 世界节日与节气系统：显示世界各国当日节日、二十四节气（立冬等）与现代网络特色节日（1024 程序员节、黑色星期五打折季、双11、双12等；当日无节日时明确显示“🎉 今日节日：无”）。
-• 支持数字时钟与经典指针表盘一键切换、12/24 小时制、秒数开关与实时本地天气（°C / °F）。
+• 支持大字数字时钟、12/24 小时制、秒数开关、顶/底状态栏隐藏模式与实时本地天气（°C / °F）。
 
 🌍 2. 全球 193 国与热门大都市世界时钟
 • 覆盖全球 193 个联合国成员国及纽约、上海、香港、台北、东京、伦敦、洛杉矶、悉尼、多伦多等核心国际城市。
@@ -71,16 +71,11 @@
 • 纯 Go 程序化合成音频引擎（经典钟声 / 轻柔风铃 / 清脆电子铃），支持一键 🔊 试听、快捷预设、工作日/每天重复与贪睡 (+5分钟)。
 • 百分之一秒高精度单调秒表，支持无限分段计圈 (Lap Split) 历史记录。
 
-🍅 6. 番茄钟专注追踪与环境白噪音助眠
+🍅 6. 番茄钟专注追踪、环境白噪音助眠与视觉定制
 • 科学的工作专注、短休息、长休息循环追踪器，支持勿扰模式 (DND)，自动统计今日专注时长。
 • 睡眠模式内置雨声、森林溪流、海浪与白噪音真实无缝循环音频合成与试听，结束前 5 分钟音量柔和淡出。
 • 内置百度百科与 Wikipedia“历史上的今天”公开 API 实时大事记探索。
-```
-• 内置雨声、海浪、白噪音环境音效与 15/30/60 分钟睡眠定时，结束前音量轻柔淡出，助您安心入眠或进入深度心流。
-
-✨ 6. 极简悬浮时钟模式与高度自定义
-• 一键切换小巧的「悬浮时钟模式 (Popout)」，随时还原主窗口。
-• 支持数字时钟与经典指针表盘一键切换，48px–120px 字号无级微调、多种高亮字体配色，内置翡翠橄榄 (Olive)、深邃暗黑 (Dark)、明亮浅色 (Light)、北极冰蓝 (Nord) 四大主题及中/英/日三语无缝切换。
+• 支持 48px–120px 字号无级微调、多种高亮字体配色、翡翠橄榄 (Olive) / 深邃暗黑 (Dark) / 明亮浅色 (Light) / 北极冰蓝 (Nord) 四大主题及中/英/日三语无缝切换。
 ```
 
 ### 3. 功能亮点列表 (Features, 每条不超过 200 字符)
@@ -149,8 +144,8 @@ Built from the ground up in Go with a native GPU rendering engine (no bloated We
 • Unwind with built-in Rain, Ocean Waves, and White Noise ambient audio paired with a 15/30/60-minute sleep timer and gentle volume fade-out.
 
 ✨ 6. Compact Popout Clock & Deep Customization
-• Switch to a sleek Popout mini-clock anytime.
-• Choose between Digital and Analog clock faces, fine-tune clock font sizes (48px–120px), customize text contrast colors for light or dark wallpapers, and switch seamlessly between English, Simplified Chinese, and Japanese.
+• Switch to a sleek Popout mini-clock anytime, with optional top/bottom bar auto-hide for distraction-free viewing.
+• Fine-tune digital clock font sizes (48px–120px), customize text contrast colors for light or dark wallpapers, and switch seamlessly between English, Simplified Chinese, and Japanese.
 ```
 
 ### 3. Features (Bullets)

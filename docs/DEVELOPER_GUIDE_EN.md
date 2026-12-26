@@ -34,7 +34,7 @@
 
 ## 1. Project Overview & Design Philosophy
 
-**Xiaoru Integrated Clock Desktop** (Chinese: **小瑞综合时钟桌面**, Japanese: **小瑞総合時計デスクトップ**) is a high-performance native desktop time suite built in Go on top of the [Viva](https://github.com/vivaui/viva) GPU-native UI framework. It runs without a WebView, HTML/CSS, or JavaScript engine, compiling into a single standalone binary (~8.1 MiB).
+**Xiaoru Integrated Clock Desktop** (Chinese: **小瑞综合时钟桌面**, Japanese: **小瑞総合時計デスクトップ**) is a high-performance native desktop time suite built in Go on top of the [Viva](https://github.com/vivaui/viva) GPU-native UI framework. It runs without a WebView, HTML/CSS, or JavaScript engine, compiling into a single standalone Windows binary (~13.04 MiB with preserved Go symbols, embedded PE resources, and Authenticode signature).
 
 ### Core Engineering Principles (Strictly Enforced by `AGENTS.md`)
 1. **Declarative Value-Type Painting (`Painting is the UI`)**: The paint callback declares the screen using lightweight value types on each redraw. No retained DOM tree or manual layout cache invalidation is needed in application code.
@@ -67,7 +67,7 @@ the-world-clock-on-the-desktop/
 │   │   ├── player_windows.go     # Windows native winmm.dll (PlaySoundW / waveOutSetVolume) async driver
 │   │   └── audio_test.go
 │   ├── clock/
-│   │   ├── clock.go              # 12H/24H formatting, exact boundary delay calculation, analog hand geometry
+│   │   ├── clock.go              # 12H/24H formatting, exact boundary delay calculation
 │   │   ├── location.go           # OS Country/Region, representative city & local timezone resolver
 │   │   ├── location_windows.go   # Windows Kernel32 native GeoName, LocaleName & TimeZone detector
 │   │   ├── lunar.go              # Offline Chinese Lunar Calendar (1900-2050), GanZhi, Zodiac & Dual Solar/Lunar Calendar
@@ -117,7 +117,7 @@ the-world-clock-on-the-desktop/
 │       ├── ids.go                # Global ui.Tree & static/dynamic control ui.ID registry
 │       ├── theme.go              # Built-in themes (Olive/Dark/Light/Nord), frosted glass & custom font colors
 │       ├── scrollbar.go          # Sleek rounded pill scrollbar renderer
-│       ├── view_main.go          # Main clock screen (digital frosted card / vector analog face + dock)
+│       ├── view_main.go          # Main clock screen (digital frosted card + dock)
 │       ├── view_world.go         # World clock screen, 193-country search modal & duplicate city dialog
 │       ├── view_alarms.go        # Alarms list & new alarm creation modal
 │       ├── view_timer.go         # Countdown timers & centisecond stopwatch screen

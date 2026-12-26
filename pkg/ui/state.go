@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -75,6 +76,7 @@ type AppState struct {
 
 	bgTimerMu              sync.Mutex    // 保护后台唤醒定时器的互斥锁
 	bgTimer                *time.Timer   // 精确后台定时唤醒器，避免最小化到系统托盘后错过定时提醒
+	bgTimerTarget          time.Time     // 当前已预约的唤醒目标时间（用于同目标去重，避免每帧重复分配 Timer）
 	wakeMu                 sync.Mutex    // 保护跨线程唤醒队列与延迟窗口操作队列的互斥锁
 	pendingShowWindow      bool          // 是否存在待处理的恢复显示主窗口请求
 	pendingWallpaperFiles  []string      // 异步文件选择框选中的待加载壁纸文件列表
@@ -82,6 +84,7 @@ type AppState struct {
 	pendingEdgeOp          pendingEdgeOp // 待延迟执行的边缘状态条窗口缩放操作（规避 Paint 内 SetWindowPos 同步重入崩溃）
 	pendingEdgeDir         string        // 待收缩停靠的屏幕边缘方向
 	pendingEdgeFrame       ui.Rect       // 待缩放/恢复参考的正常窗口矩形
+	edgeVerifyTimer        *time.Timer   // 拖拽收缩后的 45ms 尺寸兜底校验定时器（可在 ExitEdgeBar/OnClosed 时取消）
 	pendingTopmostSet      bool          // 是否存在待延迟同步的窗口置顶状态
 	pendingTopmostVal      bool          // 待设置的窗口置顶开关值
 	lastAlarmActive        bool          // 上一帧是否处于闹钟/倒计时响铃状态（用于边沿触发安全唤醒窗口）
@@ -145,6 +148,9 @@ type AppState struct {
 	Now     time.Time
 	UTC     time.Time
 	NowHook func() time.Time // 测试与仿真时间注入钩子（若为空则使用 time.Now()）
+
+	// 最近一次非致命持久化或开机自启错误（供日志排障与诊断视图查询）
+	LastError string
 
 	// 硬件性能优化缓存：缓存当天的公历/农历双历、所在地与节日徽章，以及选城搜索过滤列表（避免每秒/每帧重复计算与堆分配）
 	dailyCache         DailyClockCache
@@ -304,10 +310,24 @@ func (a *AppState) T(key string) string {
 	return i18n.T(a.Lang(), key)
 }
 
+// recordError 记录非致命的持久化或系统集成错误，并输出标准日志以便排障（不再静默丢弃错误）。
+func (a *AppState) recordError(op string, err error) {
+	if err == nil {
+		return
+	}
+	a.LastError = op + ": " + err.Error()
+	log.Printf("[worldclock] %s failed: %v", op, err)
+}
+
+// ClearLastError 清除已记录的最近错误提示。
+func (a *AppState) ClearLastError() {
+	a.LastError = ""
+}
+
 // Persist 将内存中的世界城市、闹钟、倒计时任务、悬浮窗状态、壁纸配置与 Pro 订阅状态同步持久化至磁盘。
 // Persist syncs active in-memory lists back into storage.
 func (a *AppState) Persist() {
-	_ = a.Store.Update(func(cfg *storage.Settings) {
+	err := a.Store.Update(func(cfg *storage.Settings) {
 		cfg.WorldCities = a.World.Cities()
 		cfg.Alarms = a.Scheduler.Alarms()
 		cfg.Timers = a.TimerMgr.ExportTimers()
@@ -317,13 +337,16 @@ func (a *AppState) Persist() {
 			cfg.License = a.License.Config()
 		}
 	})
+	if err != nil {
+		a.recordError("persist settings", err)
+	}
 }
 
 // UpdateSettings 在同步当前内存列表状态的前提下执行自定义设置修改回调 fn 并立即持久化。
 // UpdateSettings updates settings in Store while guaranteeing that live WorldCities, Alarms,
 // Timers, PopoutMode, and Wallpaper state are always synchronized before writing to disk.
 func (a *AppState) UpdateSettings(fn func(*storage.Settings)) {
-	_ = a.Store.Update(func(cfg *storage.Settings) {
+	err := a.Store.Update(func(cfg *storage.Settings) {
 		cfg.WorldCities = a.World.Cities()
 		cfg.Alarms = a.Scheduler.Alarms()
 		cfg.Timers = a.TimerMgr.ExportTimers()
@@ -336,6 +359,9 @@ func (a *AppState) UpdateSettings(fn func(*storage.Settings)) {
 			fn(cfg)
 		}
 	})
+	if err != nil {
+		a.recordError("update settings", err)
+	}
 }
 
 // RequestShowWindow 从任意后台协程安全请求在 UI 主线程恢复并显示主窗口。
@@ -419,8 +445,13 @@ func (a *AppState) ProcessPendingWake() {
 			// 安排一次性 45ms 兜底校验（非轮询），防止系统拖动收尾覆盖刚缩小的状态条尺寸。
 			dirCopy := edgeDir
 			frameCopy := edgeFrame
-			time.AfterFunc(45*time.Millisecond, func() {
+			a.wakeMu.Lock()
+			if a.edgeVerifyTimer != nil {
+				a.edgeVerifyTimer.Stop()
+			}
+			a.edgeVerifyTimer = time.AfterFunc(45*time.Millisecond, func() {
 				a.wakeMu.Lock()
+				a.edgeVerifyTimer = nil
 				if a.pendingEdgeOp == pendingEdgeNone {
 					a.pendingEdgeOp = pendingEdgeVerifyShrink
 					a.pendingEdgeDir = dirCopy
@@ -429,6 +460,7 @@ func (a *AppState) ProcessPendingWake() {
 				a.wakeMu.Unlock()
 				a.Invalidate()
 			})
+			a.wakeMu.Unlock()
 		}
 	case pendingEdgeVerifyShrink:
 		if a.IsEdgeBar && a.ShrinkWindowHook == nil {
@@ -521,7 +553,8 @@ func (a *AppState) Invalidate() {
 }
 
 // SchedulePreciseWake 在后台安排一个精准的一次性唤醒定时器，确保即使窗口隐藏在系统托盘或处于空闲状态，
-// 也能在闹钟到达、倒计时到期或睡眠模式阶段变化的最早时刻精准唤醒 UI 线程。
+// 也能在闹钟到达、倒计时到期、番茄钟阶段切换或睡眠模式结束的最早时刻精准唤醒 UI 线程。
+// 若目标时间戳与已预约的 bgTimerTarget 相同则直接复用，杜绝每帧 Paint 重复分配 time.AfterFunc。
 func (a *AppState) SchedulePreciseWake(target time.Time) {
 	if a.Invalidator == nil || target.IsZero() {
 		return
@@ -533,12 +566,72 @@ func (a *AppState) SchedulePreciseWake(target time.Time) {
 	}
 	a.bgTimerMu.Lock()
 	defer a.bgTimerMu.Unlock()
+	if a.bgTimer != nil && target.Equal(a.bgTimerTarget) {
+		return
+	}
 	if a.bgTimer != nil {
 		a.bgTimer.Stop()
 	}
+	a.bgTimerTarget = target
 	a.bgTimer = time.AfterFunc(delay, func() {
+		a.bgTimerMu.Lock()
+		a.bgTimerTarget = time.Time{}
+		a.bgTimerMu.Unlock()
 		a.Invalidate()
 	})
+}
+
+// CancelPreciseWake 停止并清理已预约的后台精准唤醒定时器（在无待唤醒事件或窗口关闭时调用）。
+func (a *AppState) CancelPreciseWake() {
+	a.bgTimerMu.Lock()
+	defer a.bgTimerMu.Unlock()
+	if a.bgTimer != nil {
+		a.bgTimer.Stop()
+		a.bgTimer = nil
+	}
+	a.bgTimerTarget = time.Time{}
+}
+
+// NextWakeDeadline 计算所有已启用闹钟、运行中倒计时、活动番茄钟以及睡眠定时的最早到期时刻。
+// 对运行中倒计时/番茄/睡眠的到期时刻按整秒对齐，确保连续 Paint 帧中目标时间戳稳定以配合去重。
+func (a *AppState) NextWakeDeadline(now time.Time) (time.Time, bool) {
+	var earliest time.Time
+	consider := func(t time.Time) {
+		if t.IsZero() {
+			return
+		}
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+
+	if a.Scheduler != nil {
+		if nextAlarm, ok := a.Scheduler.NextOccurrence(now); ok {
+			consider(nextAlarm)
+		}
+	}
+	if a.TimerMgr != nil {
+		for _, tm := range a.TimerMgr.Timers() {
+			if tm.State == timer.StateRunning && tm.Remaining > 0 {
+				consider(now.Add(tm.Remaining).Round(time.Second))
+			}
+		}
+	}
+	if a.Tracker != nil {
+		st := a.Tracker.Status()
+		if st == tracker.StatusWorking || st == tracker.StatusShortBreak || st == tracker.StatusBigBreak {
+			_, _, _, rem := a.Tracker.Stats()
+			if rem > 0 {
+				consider(now.Add(rem).Round(time.Second))
+			}
+		}
+	}
+	if a.Sleep != nil {
+		if rem := a.Sleep.Remaining(now); rem > 0 {
+			consider(now.Add(rem).Round(time.Second))
+		}
+	}
+	return earliest, !earliest.IsZero()
 }
 
 // SetAutoStart 更新“开机自动启动”设置并同步写入操作系统当前用户的登录启动项。
@@ -546,10 +639,14 @@ func (a *AppState) SetAutoStart(enabled bool) {
 	a.UpdateSettings(func(s *storage.Settings) {
 		s.AutoStart = enabled
 	})
+	var err error
 	if a.AutostartHook != nil {
-		_ = a.AutostartHook(enabled)
+		err = a.AutostartHook(enabled)
 	} else {
-		_ = SyncSystemAutostart(enabled)
+		err = SyncSystemAutostart(enabled)
+	}
+	if err != nil {
+		a.recordError("sync autostart", err)
 	}
 }
 
@@ -675,12 +772,26 @@ func (a *AppState) EnterEdgeBar(edge string) {
 	a.Invalidate()
 }
 
+// CancelEdgeVerifyTimer 停止并清理尚未触发的 45ms 边缘收缩兜底校验定时器（退出状态条或关闭窗口时调用）。
+func (a *AppState) CancelEdgeVerifyTimer() {
+	a.wakeMu.Lock()
+	defer a.wakeMu.Unlock()
+	if a.edgeVerifyTimer != nil {
+		a.edgeVerifyTimer.Stop()
+		a.edgeVerifyTimer = nil
+	}
+}
+
 // ExitEdgeBar 退出屏幕边缘状态条模式，恢复正常窗口界面与尺寸，并设置防抖锁避免立即再次触发收缩。
 // 原生窗口尺寸恢复同样延迟到 OnWake（ProcessPendingWake）中执行，防止 Paint 内同步触发 WM_SIZE 重入。
 func (a *AppState) ExitEdgeBar() {
 	a.IsEdgeBar = false
 	a.SuppressEdgeBarUntilMoveAway = true
 	a.wakeMu.Lock()
+	if a.edgeVerifyTimer != nil {
+		a.edgeVerifyTimer.Stop()
+		a.edgeVerifyTimer = nil
+	}
 	a.pendingEdgeOp = pendingEdgeRestore
 	a.pendingEdgeDir = ""
 	a.pendingEdgeFrame = a.SavedNormalFrame

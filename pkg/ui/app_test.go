@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,11 +53,27 @@ func hasHitID(snapshot app.Snapshot, id vui.ID) bool {
 func setupTestApp(t *testing.T) (*AppState, *app.Driver) {
 	t.Helper()
 	tmpDir := t.TempDir()
+	// Windows 实时文件反病毒在原子重命名后可能短暂占用句柄导致 t.TempDir() 清理报 directory is not empty；
+	// 在 t.TempDir() 自身清理前先带短暂重试清空目录内文件，消除平台偶发误报。
+	t.Cleanup(func() {
+		for range 10 {
+			entries, err := os.ReadDir(tmpDir)
+			if err != nil || len(entries) == 0 {
+				return
+			}
+			for _, e := range entries {
+				_ = os.RemoveAll(filepath.Join(tmpDir, e.Name()))
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	})
 	store := storage.NewStore(filepath.Join(tmpDir, "settings.json"))
 	_ = store.Update(func(s *storage.Settings) {
 		s.Language = "en"
 	})
 	state := NewAppState(store)
+	state.News.SetOfflineMode(true)
+	state.Audio.SetMuted(true)
 
 	var canvas vui.Canvas
 	cfg := NewAppConfig(state)
@@ -96,11 +114,6 @@ func TestMainClockInteractions(t *testing.T) {
 	}
 	if state.Store.Get().ShowSeconds {
 		t.Fatal("expected seconds to be OFF")
-	}
-
-	// 3. Clock Style is consistently digital
-	if state.Store.Get().ClockStyle != string(clock.StyleDigital) {
-		t.Fatal("expected default digital clock style")
 	}
 }
 
@@ -2415,5 +2428,116 @@ func TestEdgeBarPreviewDeferredNoReentrancyPanic(t *testing.T) {
 	state.HandleFrameChange(vui.Rect{X: 10, Y: 470, Width: 840, Height: 580})
 	if !state.IsEdgeBar || state.DockedEdge != "left" {
 		t.Fatalf("expected auto-shrink at left edge after debounce cleared, got IsEdgeBar=%v edge=%q", state.IsEdgeBar, state.DockedEdge)
+	}
+}
+
+func TestSchedulePreciseWakeDedupAndCancel(t *testing.T) {
+	state, driver := setupTestApp(t)
+	defer driver.Close()
+
+	target := time.Now().Add(10 * time.Minute).Round(time.Second)
+	state.SchedulePreciseWake(target)
+
+	state.bgTimerMu.Lock()
+	firstTimer := state.bgTimer
+	firstTarget := state.bgTimerTarget
+	state.bgTimerMu.Unlock()
+
+	if firstTimer == nil || !firstTarget.Equal(target) {
+		t.Fatalf("expected bgTimer scheduled for %v, got timer=%v target=%v", target, firstTimer, firstTarget)
+	}
+
+	// Scheduling with the exact same target must reuse existing timer without reallocating
+	state.SchedulePreciseWake(target)
+	state.bgTimerMu.Lock()
+	secondTimer := state.bgTimer
+	state.bgTimerMu.Unlock()
+	if secondTimer != firstTimer {
+		t.Fatal("expected SchedulePreciseWake with identical target to reuse existing bgTimer")
+	}
+
+	// CancelPreciseWake must stop and clear both timer and target
+	state.CancelPreciseWake()
+	state.bgTimerMu.Lock()
+	clearedTimer := state.bgTimer
+	clearedTarget := state.bgTimerTarget
+	state.bgTimerMu.Unlock()
+	if clearedTimer != nil || !clearedTarget.IsZero() {
+		t.Fatalf("expected CancelPreciseWake to clear timer and target, got timer=%v target=%v", clearedTimer, clearedTarget)
+	}
+}
+
+func TestNextWakeDeadlineIncludesCountdownAndPomodoro(t *testing.T) {
+	state, driver := setupTestApp(t)
+	defer driver.Close()
+
+	// Disable all existing alarms so only countdown/pomodoro determine the wake deadline
+	for _, a := range state.Scheduler.Alarms() {
+		state.Scheduler.DeleteAlarm(a.ID)
+	}
+
+	now := time.Now()
+	if dl, ok := state.NextWakeDeadline(now); ok {
+		t.Fatalf("expected no wake deadline when idle, got %v", dl)
+	}
+
+	// Add and start a 5-minute countdown timer
+	tm := state.TimerMgr.AddTimer("Test Brew", 5*time.Minute)
+	tm.Start(now)
+
+	dl, ok := state.NextWakeDeadline(now)
+	if !ok {
+		t.Fatal("expected NextWakeDeadline to return true for running countdown timer")
+	}
+	diff := dl.Sub(now.Add(5 * time.Minute))
+	if diff < -2*time.Second || diff > 2*time.Second {
+		t.Fatalf("expected deadline near +5m, got delta %v", diff)
+	}
+}
+
+func TestCancelEdgeVerifyTimerOnExitEdgeBar(t *testing.T) {
+	state, driver := setupTestApp(t)
+	defer driver.Close()
+
+	state.wakeMu.Lock()
+	state.edgeVerifyTimer = time.AfterFunc(10*time.Second, func() {})
+	state.wakeMu.Unlock()
+
+	state.ExitEdgeBar()
+
+	state.wakeMu.Lock()
+	remaining := state.edgeVerifyTimer
+	state.wakeMu.Unlock()
+	if remaining != nil {
+		t.Fatal("expected ExitEdgeBar to stop and clear pending edgeVerifyTimer")
+	}
+}
+
+func TestPersistAndAutostartErrorsRecorded(t *testing.T) {
+	state, driver := setupTestApp(t)
+	defer driver.Close()
+
+	// 1. Autostart hook error must be recorded in state.LastError
+	state.AutostartHook = func(enabled bool) error {
+		return errors.New("registry access denied")
+	}
+	state.SetAutoStart(true)
+	if !strings.Contains(state.LastError, "registry access denied") {
+		t.Fatalf("expected autostart error recorded in LastError, got %q", state.LastError)
+	}
+	state.ClearLastError()
+	if state.LastError != "" {
+		t.Fatalf("expected ClearLastError to reset LastError, got %q", state.LastError)
+	}
+
+	// 2. Unwritable settings target (directory) must record persist error
+	badPath := filepath.Join(t.TempDir(), "blocked_settings.json")
+	if err := os.MkdirAll(badPath, 0755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+	badState := NewAppState(storage.NewStore(badPath))
+	badState.Persist()
+	if badState.LastError == "" {
+		t.Fatal("expected Persist() failure on directory path to record LastError")
 	}
 }

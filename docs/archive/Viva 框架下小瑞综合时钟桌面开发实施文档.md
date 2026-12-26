@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Historical Archive (EGM Phase 8 M2 / OQ-008)**: This document is preserved for historical reference only. For current architecture, governance, and developer docs, see [docs/SITEMAP.md](../SITEMAP.md) and [docs/architecture/system-architecture.md](../architecture/system-architecture.md).
+
 # Viva 框架下桌面时钟应用开发实施文档
 
 **版本：** 1.1（三平台桌面版）  
@@ -1223,3 +1226,4 @@ func CoverCrop(src, dst Size, focus Point) Crop {
 注意：此代码是算法示意；生产代码需处理零尺寸、NaN/Inf、尺寸上限、EXIF 方向和浮点误差，并通过测试验证。实际 Viva 绘制调用应使用固定版本中确实存在的图片/纹理 API。
 
 **文档结束**
+

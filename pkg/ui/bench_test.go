@@ -14,6 +14,8 @@ func BenchmarkPaintMainClock(b *testing.B) {
 	tmpDir := b.TempDir()
 	store := storage.NewStore(filepath.Join(tmpDir, "bench_settings.json"))
 	state := NewAppState(store)
+	state.News.SetOfflineMode(true)
+	state.Audio.SetMuted(true)
 
 	var canvas vui.Canvas
 	cfg := NewAppConfig(state)

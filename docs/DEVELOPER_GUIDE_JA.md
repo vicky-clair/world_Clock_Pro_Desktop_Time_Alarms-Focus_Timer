@@ -34,7 +34,7 @@
 
 ## 1. プロジェクト概要と設計思想
 
-**小瑞総合時計デスクトップ**（中国語：**小瑞综合时钟桌面**、英語：**Xiaoru Integrated Clock Desktop**）は、Go言語と GPU ネイティブ・デスクトップフレームワーク [Viva](https://github.com/vivaui/viva) で構築されたオールインワンのデスクトップ時間管理スイートです。WebView や HTML/CSS/JavaScript ランタイムを一切使用せず、単一のネイティブ実行ファイル（約 8.1 MiB）として動作します。
+**小瑞総合時計デスクトップ**（中国語：**小瑞综合时钟桌面**、英語：**Xiaoru Integrated Clock Desktop**）は、Go言語と GPU ネイティブ・デスクトップフレームワーク [Viva](https://github.com/vivaui/viva) で構築されたオールインワンのデスクトップ時間管理スイートです。WebView や HTML/CSS/JavaScript ランタイムを一切使用せず、単一のネイティブ Windows 実行ファイル（Go シンボル・PE リソース・Authenticode 署名込みで約 13.04 MiB）として動作します。
 
 ### コア設計原則（`AGENTS.md` 準拠）
 1. **宣言的・値型による描画（`Painting is the UI`）**：描画関数そのものが UI です。毎フレーム値型で画面構造を宣言し、複雑な DOM ツリーやレイアウトキャッシュの手動管理を行いません。
@@ -67,7 +67,7 @@ the-world-clock-on-the-desktop/
 │   │   ├── player_windows.go     # Windows ネイティブ winmm.dll (PlaySoundW / waveOutSetVolume) 非同期再生
 │   │   └── audio_test.go
 │   ├── clock/
-│   │   ├── clock.go              # 12H/24Hフォーマット、秒/分境界遅延計算、アナログ針の座標計算
+│   │   ├── clock.go              # 12H/24Hフォーマット、秒/分境界遅延計算
 │   │   ├── location.go           # OSの国・地域、代表都市および現地タイムゾーンの自动検出
 │   │   ├── location_windows.go   # Windows Kernel32 ネイティブ地域・タイムゾーン検出
 │   │   ├── lunar.go              # 高精度旧暦・太陰暦アルゴリズム (1900-2050)、干支・十二支・太陽暦/旧暦両対応
@@ -117,7 +117,7 @@ the-world-clock-on-the-desktop/
 │       ├── ids.go                # グローバル ui.Tree と全コントロール ui.ID レジストリ
 │       ├── theme.go              # 4種のテーマ（Olive/Dark/Light/Nord）、すりガラス透過度・文字色合成
 │       ├── scrollbar.go          # モダンなピル型角丸スクロールバー描画
-│       ├── view_main.go          # メイン時計画面（デジタルすりガラスカード / アナログ文字盤 + ドック）
+│       ├── view_main.go          # メイン時計画面（デジタルすりガラスカード + ドック）
 │       ├── view_world.go         # 世界時計一覧、193カ国検索モーダル、重複追加警告ダイアログ
 │       ├── view_alarms.go        # アラーム一覧＆新規アラーム作成モーダル
 │       ├── view_timer.go         # カウントダウンタイマー＆高精度ストップウォッチ画面
